@@ -9,6 +9,9 @@ import java.io.IOException;
 
 /** One libmpv handle per picture. Creation/destruction run on the owning slot's worker. */
 final class MpvPlayer {
+    private static final String START_BUFFER_SECONDS = "2.5";
+    private static final String RECOVERY_BUFFER_SECONDS = "5";
+
     static {
         System.loadLibrary("tippympv");
     }
@@ -32,14 +35,16 @@ final class MpvPlayer {
         return cert.getAbsolutePath();
     }
 
-    MpvPlayer(Context context, MpvView.Target target, Jellyfin.Stream stream) throws IOException {
+    MpvPlayer(Context context, MpvView.Target target, Jellyfin.Stream stream, boolean hasPlayed)
+            throws IOException {
         this.target = target;
         handle =
                 create(
                         target.surface,
                         stream.url().toString(),
                         "TippyTV/" + BuildConfig.VERSION_NAME,
-                        prepare(context));
+                        prepare(context),
+                        hasPlayed ? RECOVERY_BUFFER_SECONDS : START_BUFFER_SECONDS);
     }
 
     double aspect() {
@@ -66,6 +71,10 @@ final class MpvPlayer {
         property(handle, "pause", paused ? "yes" : "no");
     }
 
+    void useRecoveryBuffer() {
+        property(handle, "options/cache-pause-wait", RECOVERY_BUFFER_SECONDS);
+    }
+
     void volume(int volume) {
         property(handle, "volume", Integer.toString(volume));
     }
@@ -80,7 +89,8 @@ final class MpvPlayer {
 
     private static native void environment(Context context);
 
-    private static native long create(Surface surface, String url, String agent, String ca);
+    private static native long create(
+            Surface surface, String url, String agent, String ca, String bufferSeconds);
 
     private static native double aspect(long handle);
 

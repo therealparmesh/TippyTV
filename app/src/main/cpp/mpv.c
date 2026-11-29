@@ -77,7 +77,7 @@ static int option(JNIEnv *env, Player *p, const char *key, const char *value) {
 
 JNIEXPORT jlong JNICALL Java_com_parmesh_livetv_MpvPlayer_create(
     JNIEnv *env, jclass type, jobject surface, jstring url, jstring agent,
-    jstring ca) {
+    jstring ca, jstring buffer_seconds) {
     Player *p = calloc(1, sizeof(*p));
     if (!p) {
         failure(env, "Cannot allocate mpv player");
@@ -111,8 +111,6 @@ JNIEXPORT jlong JNICALL Java_com_parmesh_livetv_MpvPlayer_create(
         {"cache", "yes"},
         {"cache-pause", "yes"},
         {"cache-pause-initial", "yes"},
-        // A small startup/rebuffer cushion, with bounded read-ahead.
-        {"cache-pause-wait", "2.5"},
         {"cache-secs", "5"},
         {"demuxer-max-bytes", "16777216"},
         {"demuxer-max-back-bytes", "0"},
@@ -127,9 +125,9 @@ JNIEXPORT jlong JNICALL Java_com_parmesh_livetv_MpvPlayer_create(
     for (size_t i = 0; i < sizeof(options) / sizeof(options[0]); i++)
         if (option(env, p, options[i][0], options[i][1]) < 0)
             goto fail;
-    const char *strings[] = {"user-agent", "tls-ca-file"};
-    jstring values[] = {agent, ca};
-    for (int i = 0; i < 2; i++) {
+    const char *strings[] = {"user-agent", "tls-ca-file", "cache-pause-wait"};
+    jstring values[] = {agent, ca, buffer_seconds};
+    for (size_t i = 0; i < sizeof(strings) / sizeof(strings[0]); i++) {
         const char *value = (*env)->GetStringUTFChars(env, values[i], NULL);
         if (!value)
             goto fail;
@@ -161,7 +159,6 @@ JNIEXPORT jlong JNICALL Java_com_parmesh_livetv_MpvPlayer_create(
     (*env)->ReleaseStringUTFChars(env, url, path);
     if (result < 0)
         goto fail;
-    p->buffering = 1;
     return (intptr_t)p;
 fail:
     if (p->mpv)

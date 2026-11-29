@@ -77,6 +77,7 @@ final class Playback {
         Status status = Status.IDLE;
         boolean fallback;
         boolean refreshPlaylistOnRetry;
+        boolean hasPlayed;
         boolean playWhenReady = true;
         long reconnectDelay;
         long statusSince;
@@ -258,6 +259,7 @@ final class Playback {
         if (!recovering) {
             slot.reconnectDelay = 0;
             slot.refreshPlaylistOnRetry = false;
+            slot.hasPlayed = false;
         }
         boolean refreshSource =
                 recovering && (!(api instanceof PlaylistSource) || slot.refreshPlaylistOnRetry);
@@ -320,10 +322,11 @@ final class Playback {
         slot.surface.open(target -> {
             if (slot.generation != generation) return;
             target.retain();
+            boolean hasPlayed = slot.hasPlayed;
             slot.tuner.execute(() -> {
                 MpvPlayer opened;
                 try {
-                    opened = new MpvPlayer(context, target, stream);
+                    opened = new MpvPlayer(context, target, stream, hasPlayed);
                 } catch (java.io.IOException | RuntimeException | LinkageError error) {
                     target.release();
                     android.util.Log.e("TippyMpv", "Player initialization failed", error);
@@ -393,8 +396,13 @@ final class Playback {
                             }
                             return;
                         }
+                        if (started && !slot.hasPlayed) {
+                            // Let mpv use the larger cushion for any subsequent underrun.
+                            slot.hasPlayed = true;
+                            opened.useRecoveryBuffer();
+                        }
                         Status next =
-                                (state & 2) != 0
+                                (state & 2) != 0 || (!started && opened.buffered() > 0)
                                         ? Status.BUFFERING
                                         : !started
                                                 ? Status.WAITING_VIDEO

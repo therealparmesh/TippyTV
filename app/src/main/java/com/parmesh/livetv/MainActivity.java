@@ -1820,18 +1820,10 @@ public final class MainActivity extends ComponentActivity {
         Button switchProfile = dialog.action(R.string.switch_profile, this::profiles);
         dialog.add(switchProfile, 16);
         dialog.add(refresh, 8);
-        android.widget.CheckBox filter = new android.widget.CheckBox(this);
-        filter.setText(R.string.quality_filter);
-        filter.setTextSize(15);
-        filter.setTextColor(TEXT);
-        filter.setBackground(focusBackground(BAR));
-        filter.setChecked(qualityFilter);
-        filter.setOnCheckedChangeListener((button, checked) -> {
-            qualityFilter = checked;
-            getPreferences(MODE_PRIVATE).edit().putBoolean("qualityFilter", checked).apply();
-            reconcilePlayback();
-            rebuildFavorites();
-            renderFilter(false);
+        Button filter = button(qualityFilterLabel(), null);
+        filter.setOnClickListener(view -> {
+            if (qualityFilter) confirmDisableQualityFilter(filter);
+            else setQualityFilter(true, filter);
         });
         dialog.add(filter, 8);
         dialog.add(button(R.string.privacy_policy, this::showPrivacyPolicy), 8);
@@ -1842,6 +1834,32 @@ public final class MainActivity extends ComponentActivity {
                         this::confirmSignOut),
                 16);
         dialog.show(switchProfile);
+    }
+
+    private int qualityFilterLabel() {
+        return qualityFilter ? R.string.quality_filter_on : R.string.quality_filter_off;
+    }
+
+    private void confirmDisableQualityFilter(Button filter) {
+        TvDialog dialog = new TvDialog(this, getString(R.string.disable_quality_filter_title));
+        dialog.add(text(getString(R.string.disable_quality_filter_detail), 17, DIM), 8);
+        LinearLayout actions = new LinearLayout(this);
+        Button keep = button(R.string.keep_filter_on, dialog::dismiss);
+        addButton(actions, keep);
+        addButton(
+                actions,
+                dialog.action(R.string.turn_filter_off, () -> setQualityFilter(false, filter)));
+        dialog.add(actions, 16);
+        dialog.show(keep);
+    }
+
+    private void setQualityFilter(boolean enabled, Button filter) {
+        qualityFilter = enabled;
+        filter.setText(qualityFilterLabel());
+        getPreferences(MODE_PRIVATE).edit().putBoolean("qualityFilter", enabled).apply();
+        reconcilePlayback();
+        rebuildFavorites();
+        renderFilter(false);
     }
 
     private void confirmSignOut() {

@@ -50,7 +50,7 @@ The channel count shows your active category and search term. **Categories** app
 
 Jellyfin favorites sync to your server account. Xtream and playlist favorites stay with their profile on this TV. A provider rename or a change to a channel's identity can require adding it again.
 
-With **Profile → Filter low-quality content** enabled, TippyTV hides channels using the provider's flags, groups, genres, or tags. The setting is on by default and applies across profiles on this TV.
+With **Profile → Low-quality content filter** enabled, TippyTV hides channels using the provider's flags, groups, genres, or tags. The setting is on by default and applies across profiles on this TV. Turning it off asks for confirmation.
 
 ## Troubleshooting
 

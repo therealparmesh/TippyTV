@@ -100,7 +100,16 @@
     <string
     name="no_favorites"
   >No favorites yet. Add a channel to find it here.</string>
-    <string name="quality_filter">Filter low-quality content</string>
+    <string name="quality_filter_on">Low-quality content filter: On</string>
+    <string name="quality_filter_off">Low-quality content filter: Off</string>
+    <string
+    name="disable_quality_filter_title"
+  >Turn off the content filter?</string>
+    <string
+    name="disable_quality_filter_detail"
+  >Channels hidden by the filter will appear in your lineup.</string>
+    <string name="keep_filter_on">Keep filter on</string>
+    <string name="turn_filter_off">Turn filter off</string>
     <string
     name="no_filtered_channels"
   >No channels match the content filter. You can change it in Profile.</string>
