@@ -5,6 +5,7 @@ Pass --release-apk to test a release APK signed with the same key after seeding.
 """
 
 import argparse
+import gzip
 import json
 import re
 import struct
@@ -129,7 +130,7 @@ def streams(expected):
 
 
 def screenshot():
-    raw = adb("exec-out", "screencap")
+    raw = gzip.decompress(adb("exec-out", "screencap | gzip -1"))
     width, height, pixel_format = struct.unpack_from("<III", raw)
     assert pixel_format == 1, ("Unexpected screenshot pixel format", pixel_format)
     return width, height, memoryview(raw)[-width * height * 4 :]
@@ -482,12 +483,25 @@ def both_live():
     )
 
 
+def focused_button_pixels(text):
+    button = expect_text(text)
+    assert button.get("focused") == "true", f"{text} lost remote focus"
+    left, top, right, bottom = map(int, re.findall(r"\d+", button.get("bounds")))
+    width, _, pixels = screenshot()
+    # The opaque button face should stay identical even as the video behind it changes.
+    y = top + (bottom - top) // 4
+    return bytes(pixels[(y * width + left + 8) * 4 : (y * width + right - 8) * 4])
+
+
 def swap_from_fullscreen():
-    key(19)
+    key(82)
     key(22)
     key(22)
-    focused("Swap")
+    before = focused_button_pixels("Swap")
     key(23)
+    assert focused_button_pixels("Swap") == before, (
+        "Video covered the focused Swap button"
+    )
     controls_hidden()
 
 
@@ -513,6 +527,14 @@ for rendition, aspect in (
     pictures_visible()
     if rendition == "_43":
         swap_from_fullscreen()
+        pictures_visible(inset_aspect=4 / 3)
+        key(23)
+        focused("Channels")
+        key(4)  # Leave fullscreen with the toolbar open and both streams playing.
+        focused("1  Amber One")
+        streams(2)
+        key(22)
+        key(23)
         pictures_visible(inset_aspect=4 / 3)
         swap_from_fullscreen()
         pictures_visible()

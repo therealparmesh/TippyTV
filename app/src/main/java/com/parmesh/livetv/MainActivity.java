@@ -306,7 +306,11 @@ public final class MainActivity extends ComponentActivity {
 
     private void returnToSelectedChannel() {
         if (adapter.getItemCount() == 0) queryButton.requestFocusFromTouch();
-        else jump(Channels.jumpPage(focusedPosition, adapter.getItemCount(), 0));
+        else {
+            int position = Channels.jumpPage(focusedPosition, adapter.getItemCount(), 0);
+            RecyclerView.ViewHolder row = list.findViewHolderForAdapterPosition(position);
+            if (row == null || !row.itemView.requestFocusFromTouch()) jump(position);
+        }
     }
 
     View dialogOpener() {
@@ -661,9 +665,12 @@ public final class MainActivity extends ComponentActivity {
         root.addView(video, new FrameLayout.LayoutParams(0, 0));
         root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> layoutVideo());
         previewSlot.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> layoutVideo());
+        // Swapping pictures changes their order within this layer, below the caption and controls.
+        FrameLayout pictures = new FrameLayout(this);
+        video.addView(pictures, new FrameLayout.LayoutParams(-1, -1));
         MpvView mainSurface = new MpvView(this);
         mainPicture = new FrameLayout(this);
-        video.addView(mainPicture, new FrameLayout.LayoutParams(-1, -1));
+        pictures.addView(mainPicture, new FrameLayout.LayoutParams(-1, -1));
         mainPicture.addView(mainSurface, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
         mainMessage = text("", 18, TEXT);
         mainMessage.setGravity(Gravity.CENTER);
@@ -687,7 +694,7 @@ public final class MainActivity extends ComponentActivity {
         insetMessage = text("", 14, TEXT);
         insetMessage.setGravity(Gravity.CENTER);
         inset.addView(insetMessage, new FrameLayout.LayoutParams(-1, -1));
-        video.addView(inset, new FrameLayout.LayoutParams(0, 0, Gravity.BOTTOM | Gravity.END));
+        pictures.addView(inset, new FrameLayout.LayoutParams(0, 0, Gravity.BOTTOM | Gravity.END));
         video.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> layoutInset());
 
         selectedName = text("", 20, TEXT);
@@ -748,7 +755,7 @@ public final class MainActivity extends ComponentActivity {
         addButton(watchBar, watchRetry);
         watchSwap = button(R.string.swap, () -> player.swap());
         addButton(watchBar, watchSwap);
-        watchClose = button(R.string.close_inset, () -> closeInset(returnToChannels));
+        watchClose = button(R.string.close_inset, () -> player.stopInset());
         addButton(watchBar, watchClose);
         FrameLayout.LayoutParams bottom =
                 new FrameLayout.LayoutParams(-1, dp(WATCH_BAR_HEIGHT), Gravity.BOTTOM);
@@ -887,6 +894,7 @@ public final class MainActivity extends ComponentActivity {
     private void reconcilePlayback() {
         List<Channels.Channel> all = visibleLineup();
         player.reconcileChannels(all);
+        if (fullscreen && player.primary() == null && foreground) setFullscreen(false);
         resumeMain = currentChannel(resumeMain);
         resumeInset = currentChannel(resumeInset);
         if (resumeMain == null && resumeInset != null) {
@@ -1324,6 +1332,8 @@ public final class MainActivity extends ComponentActivity {
         watchPause.setEnabled(player.canPause());
         watchPause.setText(
                 status == Playback.Status.PAUSED ? R.string.resume_live : R.string.pause);
+        if (small == null && (watchSwap.hasFocus() || watchClose.hasFocus()))
+            returnToChannels.requestFocus();
         watchSwap.setVisibility(small == null ? View.GONE : View.VISIBLE);
         watchClose.setVisibility(small == null ? View.GONE : View.VISIBLE);
         root.setKeepScreenOn(foreground && player.hasVideo());
@@ -1350,11 +1360,6 @@ public final class MainActivity extends ComponentActivity {
         scheduleWatchControls();
     }
 
-    private void closeInset(Button fallback) {
-        fallback.requestFocusFromTouch();
-        player.stopInset();
-    }
-
     private void swapPictures() {
         FrameLayout previous = mainPicture;
         mainPicture = inset;
@@ -1379,7 +1384,6 @@ public final class MainActivity extends ComponentActivity {
         insetMessage.setTextSize(14);
         insetMessage.setPadding(0, 0, 0, 0);
         inset.bringToFront();
-        previewLabel.bringToFront();
         layoutInset();
     }
 
@@ -2026,13 +2030,14 @@ public final class MainActivity extends ComponentActivity {
         if (signIn != null) return false;
         if (handleMediaKey(event)) return true;
         int key = event.getKeyCode();
-        if (key == revealKey) {
+        if (revealKey != KeyEvent.KEYCODE_UNKNOWN && key == revealKey) {
             if (event.getAction() == KeyEvent.ACTION_UP) revealKey = KeyEvent.KEYCODE_UNKNOWN;
             return true;
         }
         if (fullscreen && event.getAction() == KeyEvent.ACTION_DOWN) {
             boolean navigation =
-                    key == KeyEvent.KEYCODE_DPAD_CENTER
+                    key == KeyEvent.KEYCODE_MENU
+                            || key == KeyEvent.KEYCODE_DPAD_CENTER
                             || key == KeyEvent.KEYCODE_ENTER
                             || key == KeyEvent.KEYCODE_DPAD_UP
                             || key == KeyEvent.KEYCODE_DPAD_DOWN
@@ -2052,7 +2057,10 @@ public final class MainActivity extends ComponentActivity {
     public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
         if (focused) scheduleWatchControls();
-        else ui.removeCallbacks(hideWatchControls);
+        else {
+            revealKey = KeyEvent.KEYCODE_UNKNOWN;
+            ui.removeCallbacks(hideWatchControls);
+        }
     }
 
     @Override
