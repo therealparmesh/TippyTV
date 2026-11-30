@@ -26,7 +26,7 @@ The preparation scripts verify and extract the pinned mpv libraries, then test a
 
 ## Test
 
-Run the unit tests and lint for both build types.
+Run the debug unit tests and Android lint for both build types.
 
 ```sh
 ./gradlew :app:testDebugUnitTest :app:lintDebug :app:lintRelease
