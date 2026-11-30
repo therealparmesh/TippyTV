@@ -1,5 +1,7 @@
 plugins { id("com.android.application") version "9.5.3" }
 
+val tvAbis = setOf("armeabi-v7a", "arm64-v8a")
+
 android {
     namespace = "com.parmesh.livetv"
     compileSdk = 37
@@ -21,7 +23,7 @@ android {
         applicationId = "com.parmesh.livetv"
         minSdk = 23
         targetSdk = 37
-        externalNativeBuild { cmake { abiFilters += listOf("armeabi-v7a", "arm64-v8a") } }
+        externalNativeBuild { cmake { abiFilters += tvAbis } }
         versionCode = 43
         versionName = "1.2.1"
     }
@@ -44,13 +46,13 @@ android {
 }
 
 dependencies {
-    check(rootProject.file("build/phone/jni/armeabi-v7a/libphonesetup.so").isFile) {
+    check(tvAbis.all { rootProject.file("build/phone/jni/$it/libphonesetup.so").isFile }) {
         "Run python3 tools/prepare-phone.py first."
     }
     implementation("com.google.zxing:core:3.5.4")
     implementation("androidx.activity:activity:1.13.0")
     implementation("androidx.recyclerview:recyclerview:1.4.0")
-    check(rootProject.file("build/mpv/jni/armeabi-v7a/libmpv.so").isFile) {
+    check(tvAbis.all { rootProject.file("build/mpv/jni/$it/libmpv.so").isFile }) {
         "Run python3 tools/prepare-mpv.py first."
     }
     implementation("androidx.media:media:1.8.0")
