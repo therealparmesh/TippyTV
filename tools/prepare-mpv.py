@@ -1,10 +1,9 @@
-#!/usr/bin/env python3
 """Fetch checksum-pinned upstream native binaries; do not bundle the singleton app wrapper."""
 
+import hashlib
 from pathlib import Path
 from urllib.request import urlopen
 from zipfile import ZipFile
-import hashlib
 
 root = Path(__file__).resolve().parent.parent / "build/mpv"
 root.mkdir(parents=True, exist_ok=True)
