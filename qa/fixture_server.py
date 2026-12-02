@@ -50,7 +50,12 @@ channels = [
     {"Id": "b", "Name": "Blue Two", "ChannelNumber": "2", "Genres": ["News"]},
 ]
 channels += [
-    {"Id": f"c{i}", "Name": f"Channel {i:04d}", "ChannelNumber": str(i)}
+    {
+        "Id": f"c{i}",
+        "Name": f"Channel {i:04d}",
+        "ChannelNumber": str(i),
+        "Genres": [f"Region {(i - 3) % 250 + 1:03d}"],
+    }
     for i in range(3, 1204)
 ]
 

@@ -129,6 +129,18 @@ final class Channels {
         return ordered;
     }
 
+    static Map<String, Integer> categoryJumpTargets(List<String> names) {
+        Map<String, Integer> targets = new java.util.TreeMap<>();
+        for (int i = 0; i < names.size(); i++) {
+            String name = normalize(names.get(i));
+            int start = 0;
+            while (start < name.length() && !Character.isLetterOrDigit(name.codePointAt(start)))
+                start += Character.charCount(name.codePointAt(start));
+            targets.putIfAbsent(String.valueOf(JUMP_KEYS.charAt(bucket(name.substring(start)))), i);
+        }
+        return targets;
+    }
+
     private static int bucket(String name) {
         if (name.isEmpty()) return 0;
         char initial = Character.toUpperCase(name.charAt(0));

@@ -46,6 +46,8 @@ The TV hosts the HTTPS form and keeps its certificate keys locally. First-time s
 | Read the guide            | Open **Guide**. **Earlier** and **Later** move three hours at a time. **Now** returns to the current window.                                                                             |
 | Watch two channels        | Hold **Select** on the second channel and choose **Play in inset**. **Swap** changes which channel has audio. **Close inset** stops the second stream.                                   |
 
+With more than 50 categories, press **Left** in the category list to reach **−50**, **+50**, and **A–Z**. Press **Up** after paging to focus the destination. Press **Select** on a category to apply it, or **Back** to keep your current view.
+
 The channel count shows your active category and search term. **Categories** appears when the provider supplies Xtream categories, M3U groups, or Jellyfin channel genres. Search and **A–Z** work within the current list. **Favorites** shows favorites across the profile. **Back** clears a search first, then returns from Favorites to the list you left. Press **Back** in a category to return to the full lineup.
 
 Jellyfin favorites sync to your server account. Xtream and playlist favorites stay with their profile on this TV. A provider rename or a change to a channel's identity can require adding it again.

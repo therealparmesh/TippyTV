@@ -56,6 +56,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.function.Consumer;
+import java.util.function.IntConsumer;
 
 public final class MainActivity extends ComponentActivity {
     static final int BG = 0xff282a36, PANEL = 0xff30323f, EDGE = 0xff565968;
@@ -596,22 +597,13 @@ public final class MainActivity extends ComponentActivity {
         listArea.addView(emptyState, new FrameLayout.LayoutParams(-1, -1));
         pager = new LinearLayout(this);
         pager.setPadding(dp(8), dp(3), dp(4), dp(5));
-        Button previous = button("−50", () -> page(-50));
-        previous.setContentDescription(getString(R.string.skip_backward));
-        addButton(pager, previous);
-        Button next = button("+50", () -> page(50));
-        next.setContentDescription(getString(R.string.skip_forward));
-        addButton(pager, next);
-        Button jumpButton = button(R.string.jump, this::jumpDialog);
-        addButton(pager, jumpButton);
-        for (Button pageButton : List.of(previous, next, jumpButton)) {
-            pageButton.setOnKeyListener((view, key, event) -> {
-                if (event.getAction() != KeyEvent.ACTION_DOWN || key != KeyEvent.KEYCODE_DPAD_UP)
-                    return false;
-                returnToSelectedChannel();
-                return true;
-            });
-        }
+        addJumpControls(
+                pager,
+                R.string.skip_backward,
+                R.string.skip_forward,
+                this::page,
+                this::jumpDialog,
+                this::returnToSelectedChannel);
         TextView channelHelp = text(getString(R.string.channel_actions_hint), 14, DIM);
         channelHelp.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
         channelHelp.setSingleLine();
@@ -1105,34 +1097,98 @@ public final class MainActivity extends ComponentActivity {
         });
         dialog.add(choices, 12);
         choices.getLayoutParams().height = dp(Math.min(240, labels.size() * 52));
+        if (names.size() > 50) {
+            LinearLayout bar = new LinearLayout(this);
+            IntConsumer goTo =
+                    position -> {
+                        choices.requestFocusFromTouch();
+                        choices.setSelection(position);
+                    };
+            addJumpControls(
+                    bar,
+                    R.string.skip_categories_backward,
+                    R.string.skip_categories_forward,
+                    delta ->
+                            choices.setSelection(
+                                    Channels.jumpPage(
+                                            choices.getSelectedItemPosition(),
+                                            labels.size(),
+                                            delta)),
+                    () -> {
+                        Map<String, Integer> targets = Channels.categoryJumpTargets(names);
+                        TvDialog index = new TvDialog(this, getString(R.string.jump_to_category));
+                        showJumpIndex(
+                                index,
+                                index.action(R.string.first_category, () -> goTo.accept(1)),
+                                index.action(
+                                        R.string.last_category, () -> goTo.accept(names.size())),
+                                targets.keySet(),
+                                letter -> goTo.accept(targets.get(letter) + 1));
+                    },
+                    choices::requestFocus);
+            choices.setOnKeyListener((v, key, event) ->
+                    event.getAction() == KeyEvent.ACTION_DOWN
+                            && key == KeyEvent.KEYCODE_DPAD_LEFT
+                            && bar.getChildAt(0).requestFocus());
+            dialog.add(bar, 8);
+        }
         dialog.show(choices);
+    }
+
+    private void addJumpControls(
+            LinearLayout bar,
+            int backLabel,
+            int forwardLabel,
+            IntConsumer page,
+            Runnable showIndex,
+            Runnable focusList) {
+        Button previous = button("−50", () -> page.accept(-50));
+        previous.setContentDescription(getString(backLabel));
+        addButton(bar, previous);
+        Button next = button("+50", () -> page.accept(50));
+        next.setContentDescription(getString(forwardLabel));
+        addButton(bar, next);
+        Button jumpButton = button(R.string.jump, showIndex);
+        addButton(bar, jumpButton);
+        for (Button pageButton : List.of(previous, next, jumpButton)) {
+            pageButton.setOnKeyListener((view, key, event) -> {
+                if (event.getAction() != KeyEvent.ACTION_DOWN || key != KeyEvent.KEYCODE_DPAD_UP)
+                    return false;
+                focusList.run();
+                return true;
+            });
+        }
     }
 
     private void jumpDialog() {
         if (adapter.getItemCount() == 0) return;
         TvDialog dialog = new TvDialog(this, getString(R.string.jump_to_channel));
+        showJumpIndex(
+                dialog,
+                dialog.action(R.string.first_channel, () -> jump(0)),
+                dialog.action(R.string.last_channel, () -> jump(adapter.getItemCount() - 1)),
+                jumps.keySet(),
+                letter -> {
+                    Integer position = jumps.get(letter);
+                    if (position != null) jump(position);
+                });
+    }
+
+    private void showJumpIndex(
+            TvDialog dialog, Button first, Button last, Set<String> keys, Consumer<String> select) {
         LinearLayout edges = new LinearLayout(this);
-        Button first = dialog.action(R.string.first_channel, () -> jump(0));
         addButton(edges, first);
-        addButton(
-                edges,
-                dialog.action(R.string.last_channel, () -> jump(adapter.getItemCount() - 1)));
+        addButton(edges, last);
         dialog.add(edges, 14);
         int column = 0;
         int columns = root.getWidth() >= dp(620) ? 6 : 4;
         LinearLayout letters = null;
-        for (String letter : jumps.keySet()) {
+        for (String letter : keys) {
             if (column++ % columns == 0) {
                 letters = new LinearLayout(this);
                 dialog.add(letters, 7);
             }
-            Button choice =
-                    dialog.action(
-                            letter,
-                            () -> {
-                                Integer position = jumps.get(letter);
-                                if (position != null) jump(position);
-                            });
+            Button choice = dialog.action(letter, () -> select.accept(letter));
             choice.setContentDescription(getString(R.string.jump_to_letter, letter));
             LinearLayout.LayoutParams cell = new LinearLayout.LayoutParams(0, dp(44), 1);
             cell.rightMargin = dp(8);

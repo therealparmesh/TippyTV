@@ -57,6 +57,11 @@
     <string name="search">Search</string>
     <string name="clear_search">Clear search</string>
     <string name="cancel">Cancel</string>
+    <string name="skip_categories_backward">Skip back 50 categories</string>
+    <string name="skip_categories_forward">Skip forward 50 categories</string>
+    <string name="jump_to_category">Jump to category</string>
+    <string name="first_category">First category</string>
+    <string name="last_category">Last category</string>
     <string name="jump_to_channel">Jump to channel</string>
     <string name="first_channel">First channel</string>
     <string name="last_channel">Last channel</string>
