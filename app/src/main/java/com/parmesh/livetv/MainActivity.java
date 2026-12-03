@@ -129,7 +129,7 @@ public final class MainActivity extends ComponentActivity {
             watchTitle,
             watchStatus,
             previewLabel;
-    private Button filterButton, queryButton, categoryButton, guideButton;
+    private Button filterButton, queryButton, categoryButton, guideButton, profileButton;
     private Button watchSwap, watchClose, watchRetry, watchPause;
     private Button returnToChannels, emptyAction;
     private Consumer<Boolean> pendingNetworkAction;
@@ -306,7 +306,7 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private void returnToSelectedChannel() {
-        if (adapter.getItemCount() == 0) queryButton.requestFocusFromTouch();
+        if (adapter.getItemCount() == 0) focusAvailableHeader();
         else {
             int position = Channels.jumpPage(focusedPosition, adapter.getItemCount(), 0);
             RecyclerView.ViewHolder row = list.findViewHolderForAdapterPosition(position);
@@ -481,7 +481,7 @@ public final class MainActivity extends ComponentActivity {
         LinearLayout browser = buildChannelBrowser(body);
         buildVideoStage(body, browser);
         showScreen(root);
-        queryButton.requestFocusFromTouch();
+        profileButton.requestFocusFromTouch();
         updateSelection();
         updatePlayback();
         loadCatalog();
@@ -509,11 +509,11 @@ public final class MainActivity extends ComponentActivity {
                         });
         addButton(header, filterButton);
         categoryButton = button(R.string.categories, this::categoryDialog);
-        categoryButton.setVisibility(View.GONE);
         guideButton = button(R.string.guide, () -> scheduleDialog(selected));
         addButton(header, categoryButton);
         addButton(header, guideButton);
-        addButton(header, button(R.string.server, this::serverDialog));
+        profileButton = button(R.string.server, this::serverDialog);
+        addButton(header, profileButton);
         shell.addView(scrollBar(header), new LinearLayout.LayoutParams(-1, dp(50)));
     }
 
@@ -946,8 +946,6 @@ public final class MainActivity extends ComponentActivity {
                 indexedLineup = channels;
                 categories = options;
                 category = active;
-                if (options.isEmpty() && categoryButton.hasFocus()) queryButton.requestFocus();
-                categoryButton.setVisibility(options.isEmpty() ? View.GONE : View.VISIBLE);
                 View focus = list.getFocusedChild();
                 int focusPosition =
                         focus == null
@@ -990,7 +988,11 @@ public final class MainActivity extends ComponentActivity {
         boolean hasLineup = !fullLineup.isEmpty();
         boolean canClear = !query.isBlank() || favoritesOnly;
         boolean canRetry = !hasLineup && loadProblem != null;
-        if (n == 0 && pager.hasFocus()) queryButton.requestFocusFromTouch();
+        boolean canSearch = !visibleLineup().isEmpty() || !query.isBlank();
+        setHeaderAction(queryButton, canSearch);
+        setHeaderAction(filterButton, !visibleLineup().isEmpty() || favoritesOnly);
+        setHeaderAction(categoryButton, !categories.isEmpty());
+        if (n == 0 && pager.hasFocus()) focusAvailableHeader();
         String label =
                 getResources()
                         .getQuantityString(
@@ -1008,7 +1010,7 @@ public final class MainActivity extends ComponentActivity {
         emptyState.setVisibility(n == 0 ? View.VISIBLE : View.GONE);
         pager.setVisibility(n == 0 ? View.GONE : View.VISIBLE);
         boolean canRecover = n == 0 && (hasLineup || !catalogBusy) && (canRetry || canClear);
-        if (!canRecover && emptyAction.hasFocus()) queryButton.requestFocus();
+        if (!canRecover && emptyAction.hasFocus()) focusAvailableHeader();
         emptyAction.setVisibility(canRecover ? View.VISIBLE : View.GONE);
         emptyAction.setText(
                 canRetry
@@ -1030,6 +1032,18 @@ public final class MainActivity extends ComponentActivity {
                                                         : qualityFilter && !fullLineup.isEmpty()
                                                                 ? R.string.no_filtered_channels
                                                                 : R.string.no_channels));
+    }
+
+    private void focusAvailableHeader() {
+        (queryButton.isEnabled() ? queryButton : profileButton).requestFocusFromTouch();
+    }
+
+    private void setHeaderAction(Button action, boolean enabled) {
+        if (!enabled && action.hasFocus())
+            (action != queryButton && queryButton.isEnabled() ? queryButton : profileButton)
+                    .requestFocusFromTouch();
+        action.setEnabled(enabled);
+        action.setFocusable(enabled);
     }
 
     private void searchDialog() {
@@ -1235,8 +1249,7 @@ public final class MainActivity extends ComponentActivity {
         selectedName.setText(
                 selected == null ? getString(R.string.no_channel_selected) : selected.label());
         programText.setText(selected == null ? "" : guideLine(selected.id(), true));
-        if (guideButton.hasFocus() && selected == null) queryButton.requestFocusFromTouch();
-        guideButton.setEnabled(selected != null);
+        setHeaderAction(guideButton, selected != null);
         boolean tuned = isPlayingSelection();
         Channels.Channel playing = player.primary();
         boolean paused = player.primaryStatus() == Playback.Status.PAUSED;
@@ -2171,7 +2184,7 @@ public final class MainActivity extends ComponentActivity {
                 return true;
             }
             if (key == KeyEvent.KEYCODE_SEARCH) {
-                searchDialog();
+                if (queryButton.isEnabled()) searchDialog();
                 return true;
             }
         }

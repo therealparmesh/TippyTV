@@ -269,7 +269,13 @@ if args.release_apk:
 try:
     request("/qa/channel_failure?mode=hold", {})
     cold_start()
-    expect_text("Channels", "Loading channels…")
+    expect_text("Channels", "Loading channels…", "Profile")
+    toolbar = {node.get("text"): node.get("enabled") for node in nodes()}
+    assert toolbar["Profile"] == "true"
+    assert all(
+        toolbar[name] == "false"
+        for name in ("Search", "Favorites", "Categories", "Guide")
+    )
 finally:
     request("/qa/channel_failure?enabled=0", {})
 expect_text("1203 channels")
@@ -966,7 +972,7 @@ try:
         "com.parmesh.livetv/.MainActivity",
     )
     expect_text("1 channel", "Fixture TV")
-    assert all(node.get("text") != "Categories" for node in nodes())
+    assert expect_text("Categories").get("enabled") == "false"
 finally:
     request("/qa/channel_failure?enabled=0", {})
 print(
