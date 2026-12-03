@@ -20,7 +20,7 @@ import javax.crypto.spec.GCMParameterSpec;
 /** One replaceable, encrypted snapshot per signed-in profile. Stream URLs can contain passwords. */
 final class LineupCache {
     // Compressed snapshots are optional. Bound heap use on low-memory TVs.
-    private static final int MAX_BYTES = 8 * 1024 * 1024;
+    private static final int MAX_BYTES = 25 * 1024 * 1024;
     // AtomicFile requires coordination across activity instances sharing a profile.
     private static final Object FILES = new Object();
     private final AtomicFile file;

@@ -57,7 +57,7 @@ With **Profile → Low-quality content filter** enabled, TippyTV hides channels 
 ## Troubleshooting
 
 - **The TV is refreshing channels.** You can browse and tune from the last saved lineup while TippyTV checks for changes. A failed refresh keeps that lineup available. Returning to the app retries a failed refresh, or you can choose **Profile → Refresh channels**. If an Xtream provider previously supplied categories and its category request fails, you’ll see **Refresh needed** and can keep browsing the saved groups. A successful refresh removes channels that are gone. Signing out, removing the profile, or revoked Jellyfin access clears the saved lineup.
-- **Channels load from scratch.** A new profile, an evicted cache, or a lineup too large to save requires a fresh download.
+- **Channels load from scratch.** A new profile, an evicted cache, or a compressed lineup over the 25 MiB per-profile cache limit requires a fresh download.
 - **The guide is empty.** Check that your provider has listings for the selected time. For Xtream and M3U, the channel's `epg_channel_id` or `tvg-id` must match the XMLTV channel ID. Listings load as you browse and stay in memory while the app runs.
 - **The stream stopped.** Use **Try again** in playback. For Jellyfin, hold **Select** on the channel and choose **Try a compatible stream** to request H.264/AAC conversion if your server permits it.
 - **The source won't connect.** Check the host and port, and grant local network access if prompted. A Jellyfin `.local` hostname needs multicast DNS on the network.
