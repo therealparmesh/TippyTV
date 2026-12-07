@@ -5,11 +5,14 @@ import android.media.AudioManager;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.util.Log;
 
 import androidx.media.AudioAttributesCompat;
 import androidx.media.AudioFocusRequestCompat;
 import androidx.media.AudioManagerCompat;
 
+import java.io.IOException;
+import java.io.PrintWriter;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -212,11 +215,32 @@ final class Playback {
                 || (secondary.active() && secondary.playWhenReady);
     }
 
-    void tune(TvSource api, Channels.Channel channel, boolean inset) {
-        tune(api, channel, inset, false);
+    boolean primaryFallback() {
+        return primary.fallback;
     }
 
-    void tune(TvSource api, Channels.Channel channel, boolean inset, boolean paused) {
+    boolean secondaryFallback() {
+        return secondary.fallback;
+    }
+
+    void retry(boolean inset) {
+        Slot slot = inset ? secondary : primary;
+        if (slot.api == null || slot.channel == null) return;
+        if (!inset) resumeOnFocusGain = false;
+        slot.playWhenReady = true;
+        request(slot, slot.api, slot.channel, slot.fallback);
+    }
+
+    void tune(TvSource api, Channels.Channel channel, boolean inset) {
+        tune(api, channel, inset, false, false);
+    }
+
+    void tune(
+            TvSource api,
+            Channels.Channel channel,
+            boolean inset,
+            boolean paused,
+            boolean fallback) {
         Slot target = inset ? secondary : primary;
         Slot other = inset ? primary : secondary;
         if (other.channel != null && other.channel.id().equals(channel.id())) {
@@ -225,15 +249,17 @@ final class Playback {
                 return;
             }
             if (inset) {
-                tune(api, channel, false);
+                tune(api, channel, false, paused, fallback);
                 return;
             }
             stop(other);
         }
-        if (target.active() && target.channel.id().equals(channel.id())) return;
+        if (target.active()
+                && target.channel.id().equals(channel.id())
+                && target.fallback == fallback) return;
         if (!inset) resumeOnFocusGain = false;
         target.playWhenReady = !paused;
-        request(target, api, channel, false);
+        request(target, api, channel, fallback);
     }
 
     void tuneCompatible(TvSource api, Channels.Channel channel) {
@@ -282,7 +308,7 @@ final class Playback {
                     if (!fallback && error instanceof Jellyfin.NoCompatibleStream) {
                         request(slot, api, channel, true, recovering);
                     } else if (recovering
-                            && error instanceof java.io.IOException
+                            && error instanceof IOException
                             && !(error instanceof Jellyfin.NoCompatibleStream)
                             && (!(error instanceof Jellyfin.HttpFailure http)
                                     || http.status == 408
@@ -327,9 +353,9 @@ final class Playback {
                 MpvPlayer opened;
                 try {
                     opened = new MpvPlayer(context, target, stream, hasPlayed);
-                } catch (java.io.IOException | RuntimeException | LinkageError error) {
+                } catch (IOException | RuntimeException | LinkageError error) {
                     target.release();
-                    android.util.Log.e("TippyMpv", "Player initialization failed", error);
+                    Log.e("TippyMpv", "Player initialization failed", error);
                     ui.post(() -> {
                         if (slot.generation == generation) streamFailed(slot);
                     });
@@ -365,6 +391,7 @@ final class Playback {
                         if (slot.generation != generation) return;
                         int state = opened.state();
                         surface.aspect(opened.aspect());
+                        surface.frameRate(slot == primary ? opened.fps() : 0);
                         long now = SystemClock.elapsedRealtime();
                         double position = opened.radioPosition();
                         if (!Double.isFinite(position) && surface.frames > firstFrame)
@@ -373,7 +400,9 @@ final class Playback {
                         if (started) progress.sample(position, now);
                         if ((state & 1) != 0) {
                             if ((state & 8) != 0) {
-                                streamFailed(slot);
+                                if (!slot.fallback && slot.api instanceof Jellyfin)
+                                    request(slot, slot.api, slot.channel, true, false);
+                                else streamFailed(slot);
                             } else {
                                 // After playback, reconnect to the known URL first. Refresh
                                 // the playlist only if an attempt fails before it can play.
@@ -452,7 +481,14 @@ final class Playback {
     }
 
     private void configure(Slot slot) {
-        if (slot.player != null) slot.player.volume(slot == secondary ? 0 : 100);
+        if (slot.player != null) {
+            boolean muted = slot == secondary;
+            slot.player.setMuted(muted);
+            slot.player.volume(muted ? 0 : 100);
+            slot.surface.frameRate(muted ? 0 : slot.player.fps());
+        } else {
+            slot.surface.frameRate(0);
+        }
     }
 
     void swap() {
@@ -461,6 +497,12 @@ final class Playback {
         Slot old = primary;
         primary = secondary;
         secondary = old;
+        if (secondary.active() && !secondary.playWhenReady) {
+            secondary.playWhenReady = true;
+            if (secondary.player != null)
+                request(secondary, secondary.api, secondary.channel, secondary.fallback);
+            else updateRecovery(secondary);
+        }
         configure(secondary);
         swapped.run();
         if (primary.active() && primary.playWhenReady) {
@@ -483,6 +525,7 @@ final class Playback {
             slot.player = null;
         }
         if (oldPlayer != null) {
+            oldPlayer.setMuted(true);
             oldPlayer.volume(0);
             // Teardown must finish before this slot opens another tuner/decoder.
             slot.tuner.execute(oldPlayer::close);
@@ -535,8 +578,9 @@ final class Playback {
         else slot.channel = channels.get(position);
     }
 
-    void dump(java.io.PrintWriter writer) {
+    void dump(PrintWriter writer) {
         for (Slot slot : List.of(primary, secondary)) {
+            MpvPlayer active = slot.player;
             writer.println(
                     "TippyMPV "
                             + (slot == primary ? "main" : "inset")
@@ -546,7 +590,7 @@ final class Playback {
                             + slot.generation
                             + " frames="
                             + slot.surface.frames
-                            + (slot.player == null ? "" : " " + slot.player.diagnostics()));
+                            + (active == null ? "" : " " + active.diagnostics()));
         }
     }
 

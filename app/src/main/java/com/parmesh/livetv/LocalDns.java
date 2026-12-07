@@ -22,7 +22,9 @@ import java.util.concurrent.TimeUnit;
 /** Queries local hostnames on older Android releases whose DNS resolver cannot resolve .local. */
 final class LocalDns implements Dns {
     private static final byte[] MULTICAST = {(byte) 224, 0, 0, (byte) 251};
-    private static final int PORT = 5353, A = 1, AAAA = 28;
+    private static final int PORT = 5353;
+    private static final int A = 1;
+    private static final int AAAA = 28;
     private final Map<String, Cached> cache = new LinkedHashMap<>(8, .75f, true);
 
     private record Cached(List<InetAddress> addresses, long expires) {}
@@ -76,7 +78,8 @@ final class LocalDns implements Dns {
                     socket.send(new DatagramPacket(query, query.length, multicast, PORT));
                 }
                 long end = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(650);
-                List<Answer> v4 = new ArrayList<>(), v6 = new ArrayList<>();
+                List<Answer> v4 = new ArrayList<>();
+                List<Answer> v6 = new ArrayList<>();
                 while (System.nanoTime() < end) {
                     socket.setSoTimeout(
                             (int)
@@ -140,9 +143,11 @@ final class LocalDns implements Dns {
             for (int i = 0, count = word(packet, 6); i < count; i++) {
                 String name = readName(packet, cursor);
                 int offset = cursor[0];
-                int rrType = word(packet, offset), rrClass = word(packet, offset + 2) & 0x7fff;
+                int rrType = word(packet, offset);
+                int rrClass = word(packet, offset + 2) & 0x7fff;
                 long ttl = ((long) word(packet, offset + 4) << 16) | word(packet, offset + 6);
-                int length = word(packet, offset + 8), start = offset + 10;
+                int length = word(packet, offset + 8);
+                int start = offset + 10;
                 if (start + length > packet.length) return List.of();
                 if (rrType == type
                         && rrClass == 1

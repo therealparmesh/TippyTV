@@ -3,7 +3,7 @@ import os
 import secrets
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -61,16 +61,12 @@ channels += [
 
 
 def iso(epoch):
-    return datetime.fromtimestamp(epoch, timezone.utc).isoformat()
+    return datetime.fromtimestamp(epoch, UTC).isoformat()
 
 
 def timestamp(query, key, default):
     value = query.get(key, [None])[0]
-    return (
-        datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
-        if value
-        else default
-    )
+    return datetime.fromisoformat(value).timestamp() if value else default
 
 
 class Handler(BaseHTTPRequestHandler):

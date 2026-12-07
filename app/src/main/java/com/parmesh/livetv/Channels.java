@@ -5,21 +5,23 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.regex.Pattern;
 
 final class Channels {
     private static final Pattern MARKS = Pattern.compile("\\p{M}+");
     private static final Pattern SPACES = Pattern.compile("\\s+");
     private static final String JUMP_KEYS = "#ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-    // Providers may combine several group labels in one field.
+    // Providers may combine several group labels in one field or separate them with spaces.
     private static final Pattern ADULT_LABEL =
             Pattern.compile(
-                    "(?:^|[;|:/\\[({_-])\\s*(?:xxx|adult)\\s*(?=$|[;|:/\\])}_-])",
+                    "(?:^|[\\s;|:/\\[({_-])(?:xxx|adults?|18\\+)(?=$|[\\s;|:/\\])}_-])",
                     Pattern.CASE_INSENSITIVE);
 
     static boolean adultGroup(String label) {
@@ -69,7 +71,11 @@ final class Channels {
         }
     }
 
-    record Program(String title, long start, long end) {
+    record Program(String title, long start, long end, String description) {
+        Program(String title, long start, long end) {
+            this(title, start, end, "");
+        }
+
         boolean onAir(long now) {
             return start <= now && now < end;
         }
@@ -108,9 +114,8 @@ final class Channels {
 
     static Map<String, Integer> categoryCounts(List<Channel> channels) {
         Map<String, Integer> counts =
-                new java.util.TreeMap<>(
-                        String.CASE_INSENSITIVE_ORDER.thenComparing(
-                                java.util.Comparator.naturalOrder()));
+                new TreeMap<>(
+                        String.CASE_INSENSITIVE_ORDER.thenComparing(Comparator.naturalOrder()));
         for (Channel channel : channels)
             for (String group : channel.categories) counts.merge(group, 1, Integer::sum);
         return counts;
@@ -130,7 +135,7 @@ final class Channels {
     }
 
     static Map<String, Integer> categoryJumpTargets(List<String> names) {
-        Map<String, Integer> targets = new java.util.TreeMap<>();
+        Map<String, Integer> targets = new TreeMap<>();
         for (int i = 0; i < names.size(); i++) {
             String name = normalize(names.get(i));
             int start = 0;
@@ -181,7 +186,7 @@ final class Channels {
     }
 
     static List<Program> sortedPrograms(List<Program> programs) {
-        programs.sort(java.util.Comparator.comparingLong(Program::start));
+        programs.sort(Comparator.comparingLong(Program::start));
         return Collections.unmodifiableList(programs);
     }
 }

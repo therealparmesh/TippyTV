@@ -1,6 +1,10 @@
 package com.parmesh.livetv;
 
-import static org.junit.Assert.*;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
+import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
 
 import okhttp3.HttpUrl;
 
@@ -162,5 +166,46 @@ public class PlaylistSourceTest {
                                 "#EXTM3U\n#EXT-X-TARGETDURATION:4\n  <html>Unavailable</html>",
                                 BASE,
                                 "Live"));
+    }
+
+    @Test
+    public void m3uSupportsCaseInsensitiveAndUnquotedAttributes() throws IOException {
+        var rows =
+                PlaylistSource.parse(
+                        "#EXTM3U\n#EXTINF:-1 TVG-ID=\"ch1\" TVG-CHNO=42,Channel One\nstream.ts\n",
+                        BASE,
+                        "Live");
+        assertTrue(rows.containsKey("id:ch1"));
+        assertEquals("42", rows.get("id:ch1").number());
+        assertEquals("Channel One", rows.get("id:ch1").name());
+    }
+
+    @Test
+    public void xmltvTimestampSupportsNamedZonesAndSpacelessOffsets() {
+        assertEquals(0L, PlaylistSource.timestamp("19700101000000 +0000"));
+        assertEquals(0L, PlaylistSource.timestamp("19700101000000 UTC"));
+        assertEquals(0L, PlaylistSource.timestamp("19700101000000 GMT"));
+        assertEquals(0L, PlaylistSource.timestamp("19700101000000+0000"));
+        assertEquals(0L, PlaylistSource.timestamp("19700101000000Z"));
+        assertEquals(1_000L, PlaylistSource.timestamp("19700101010001+0100"));
+        assertEquals(-1L, PlaylistSource.timestamp("not-a-timestamp"));
+    }
+
+    @Test
+    public void gistApiUrlParsesPinnedAndUnpinnedPages() throws IOException {
+        assertEquals(
+                "https://api.github.com/gists/abcdef1234",
+                PlaylistSetup.gistApiUrl(HttpUrl.get("https://gist.github.com/user/abcdef1234"))
+                        .toString());
+        assertEquals(
+                "https://api.github.com/gists/abcdef1234/9876fedc",
+                PlaylistSetup.gistApiUrl(
+                                HttpUrl.get("https://gist.github.com/user/abcdef1234/9876fedc"))
+                        .toString());
+        assertThrows(
+                IOException.class,
+                () ->
+                        PlaylistSetup.gistApiUrl(
+                                HttpUrl.get("https://gist.github.com/user/not-hex")));
     }
 }

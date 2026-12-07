@@ -2,6 +2,7 @@ package com.parmesh.livetv;
 
 import android.content.Context;
 import android.graphics.SurfaceTexture;
+import android.os.Build;
 import android.view.Surface;
 import android.view.TextureView;
 import android.widget.FrameLayout;
@@ -14,10 +15,22 @@ final class MpvView extends FrameLayout {
         final Surface surface;
         private final SurfaceTexture texture;
         private int references = 1;
+        private float appliedFrameRate;
 
         Target(SurfaceTexture texture) {
             this.texture = texture;
             surface = new Surface(texture);
+        }
+
+        synchronized void setFrameRate(float rate) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || references == 0) return;
+            if (Math.abs(rate - appliedFrameRate) < 0.01f) return;
+            appliedFrameRate = rate;
+            surface.setFrameRate(
+                    rate,
+                    rate == 0f
+                            ? Surface.FRAME_RATE_COMPATIBILITY_DEFAULT
+                            : Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE);
         }
 
         synchronized void retain() {
@@ -34,7 +47,12 @@ final class MpvView extends FrameLayout {
 
     private Output output;
     private double videoAspect;
+    private float videoFrameRate;
     long frames;
+
+    static float normalizeFrameRate(double fps) {
+        return Double.isFinite(fps) && fps >= 15.0 && fps <= 120.0 ? (float) fps : 0f;
+    }
 
     MpvView(Context context) {
         super(context);
@@ -47,6 +65,12 @@ final class MpvView extends FrameLayout {
             videoAspect = ratio;
             requestLayout();
         }
+    }
+
+    void frameRate(double fps) {
+        float rate = normalizeFrameRate(fps);
+        videoFrameRate = rate;
+        if (output != null) output.setFrameRate(rate);
     }
 
     @Override
@@ -73,7 +97,11 @@ final class MpvView extends FrameLayout {
         // Remove the outgoing buffer from the picture before resizing or tuning the next channel.
         Output previous = output;
         output = null;
-        if (previous != null) removeView(previous);
+        videoFrameRate = 0f;
+        if (previous != null) {
+            previous.setFrameRate(0f);
+            removeView(previous);
+        }
         aspect(0);
     }
 
@@ -89,9 +117,14 @@ final class MpvView extends FrameLayout {
             setOpaque(false);
         }
 
+        void setFrameRate(float rate) {
+            if (target != null) target.setFrameRate(rate);
+        }
+
         @Override
         public void onSurfaceTextureAvailable(SurfaceTexture texture, int width, int height) {
             target = new Target(texture);
+            if (videoFrameRate > 0f) target.setFrameRate(videoFrameRate);
             Consumer<Target> action = ready;
             ready = null;
             if (output == this && action != null) action.accept(target);
@@ -111,7 +144,10 @@ final class MpvView extends FrameLayout {
 
         @Override
         public void onSurfaceTextureUpdated(SurfaceTexture texture) {
-            if (output == this) ++frames;
+            if (output == this) {
+                if (!isOpaque()) setOpaque(true);
+                ++frames;
+            }
         }
     }
 }

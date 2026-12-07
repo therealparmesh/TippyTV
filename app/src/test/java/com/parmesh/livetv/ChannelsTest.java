@@ -1,6 +1,10 @@
 package com.parmesh.livetv;
 
-import static org.junit.Assert.*;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
@@ -61,5 +65,25 @@ public class ChannelsTest {
         assertEquals(-1, Channels.timestamp("invalid"));
         assertEquals(0, Channels.timestamp("1970-01-01T00:00:00Z"));
         assertEquals(1_000, Channels.timestamp("1970-01-01T01:00:01+01:00"));
+    }
+
+    @Test
+    public void adultGroupMatchesDelimitersAndSpacesWithoutFalsePositives() {
+        for (String match :
+                List.of(
+                        "Adult",
+                        "Adult Movies",
+                        "US Adult",
+                        "FOR ADULTS",
+                        "Adults Only",
+                        "HD;XXX",
+                        "XXX Channels",
+                        "VIP 18+",
+                        "18+")) {
+            assertTrue(match, Channels.adultGroup(match));
+        }
+        for (String safe : List.of("News", "Local", "Movies", "Adulthood", "Sports 18")) {
+            assertFalse(safe, Channels.adultGroup(safe));
+        }
     }
 }

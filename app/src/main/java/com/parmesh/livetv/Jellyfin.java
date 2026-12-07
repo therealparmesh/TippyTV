@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
 final class Jellyfin implements TvSource {
@@ -60,14 +61,7 @@ final class Jellyfin implements TvSource {
                             .toString();
             String guide = account.newBuilder().addPathSegment("xmltv.php").build().toString();
             return new Session(
-                    "",
-                    "",
-                    java.util.UUID.randomUUID().toString(),
-                    "",
-                    name,
-                    playlist,
-                    guide,
-                    true);
+                    "", "", UUID.randomUUID().toString(), "", name, playlist, guide, true);
         }
 
         boolean direct() {
@@ -79,7 +73,12 @@ final class Jellyfin implements TvSource {
         }
     }
 
-    record Stream(HttpUrl url, String liveId, String playId, boolean compatible) {}
+    record Stream(
+            HttpUrl url, String liveId, String playId, boolean compatible, String hostHeader) {
+        Stream(HttpUrl url, String liveId, String playId, boolean compatible) {
+            this(url, liveId, playId, compatible, "");
+        }
+    }
 
     record QuickConnect(String code, String secret) {}
 
@@ -139,13 +138,25 @@ final class Jellyfin implements TvSource {
     }
 
     HttpUrl playbackUrl(String address) throws IOException {
+        return nativePlaybackUrl(resolvedPlaybackUrl(address));
+    }
+
+    private HttpUrl resolvedPlaybackUrl(String address) throws IOException {
         // Treat a reverse proxy prefix as a directory even if the saved address omits its final
         // slash.
         HttpUrl endpoint = base.newBuilder().addPathSegment("").build().resolve(address);
         if (endpoint == null || !sameOrigin(base, endpoint))
             throw new IOException("Invalid stream address.");
-        return nativePlaybackUrl(
-                endpoint.newBuilder().setQueryParameter("api_key", session.token).build());
+        return endpoint.newBuilder().setQueryParameter("api_key", session.token).build();
+    }
+
+    static String nativeHostHeader(HttpUrl original, HttpUrl resolved) {
+        if (original.host().equals(resolved.host())) return "";
+        String host = original.host();
+        if (host.indexOf(',') >= 0 || host.indexOf('\r') >= 0 || host.indexOf('\n') >= 0) return "";
+        return original.port() == HttpUrl.defaultPort(original.scheme())
+                ? host
+                : host + ":" + original.port();
     }
 
     static HttpUrl nativePlaybackUrl(HttpUrl endpoint) throws IOException {
@@ -370,10 +381,12 @@ final class Jellyfin implements TvSource {
                 JSONObject item = items.optJSONObject(i);
                 if (item == null) continue;
                 List<Channels.Program> row = programs.get(str(item, "ChannelId"));
-                long begin = Channels.timestamp(str(item, "StartDate")),
-                        end = Channels.timestamp(str(item, "EndDate"));
+                long begin = Channels.timestamp(str(item, "StartDate"));
+                long end = Channels.timestamp(str(item, "EndDate"));
                 if (row != null && begin >= 0 && end > begin) {
-                    row.add(new Channels.Program(str(item, "Name"), begin, end));
+                    row.add(
+                            new Channels.Program(
+                                    str(item, "Name"), begin, end, str(item, "Overview").trim()));
                 }
             }
             start += items.length();
@@ -433,7 +446,10 @@ final class Jellyfin implements TvSource {
         try {
             String address = str(source, "TranscodingUrl");
             if (address.isBlank()) throw new NoCompatibleStream();
-            return new Stream(playbackUrl(address), liveId, playId, fallback);
+            HttpUrl original = resolvedPlaybackUrl(address);
+            HttpUrl resolved = nativePlaybackUrl(original);
+            return new Stream(
+                    resolved, liveId, playId, fallback, nativeHostHeader(original, resolved));
         } catch (IOException invalid) {
             close(new Stream(base, liveId, playId, fallback));
             throw invalid;

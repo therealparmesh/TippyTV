@@ -6,6 +6,7 @@ import android.view.Surface;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 
 /** One libmpv handle per picture. Creation/destruction run on the owning slot's worker. */
 final class MpvPlayer {
@@ -23,8 +24,8 @@ final class MpvPlayer {
     private static synchronized String prepare(Context context) throws IOException {
         File cert = new File(context.getFilesDir(), "mpv-ca.pem");
         if (!initialized) {
-            try (var input = context.getAssets().open("cacert.pem");
-                    var output = new FileOutputStream(cert)) {
+            try (InputStream input = context.getAssets().open("cacert.pem");
+                    FileOutputStream output = new FileOutputStream(cert)) {
                 byte[] bytes = new byte[8192];
                 int count;
                 while ((count = input.read(bytes)) != -1) output.write(bytes, 0, count);
@@ -44,11 +45,16 @@ final class MpvPlayer {
                         stream.url().toString(),
                         "TippyTV/" + BuildConfig.VERSION_NAME,
                         prepare(context),
-                        hasPlayed ? RECOVERY_BUFFER_SECONDS : START_BUFFER_SECONDS);
+                        hasPlayed ? RECOVERY_BUFFER_SECONDS : START_BUFFER_SECONDS,
+                        stream.hostHeader());
     }
 
     double aspect() {
         return aspect(handle);
+    }
+
+    double fps() {
+        return fps(handle);
     }
 
     double radioPosition() {
@@ -75,6 +81,10 @@ final class MpvPlayer {
         property(handle, "options/cache-pause-wait", RECOVERY_BUFFER_SECONDS);
     }
 
+    void setMuted(boolean muted) {
+        property(handle, "mute", muted ? "yes" : "no");
+    }
+
     void volume(int volume) {
         property(handle, "volume", Integer.toString(volume));
     }
@@ -90,9 +100,16 @@ final class MpvPlayer {
     private static native void environment(Context context);
 
     private static native long create(
-            Surface surface, String url, String agent, String ca, String bufferSeconds);
+            Surface surface,
+            String url,
+            String agent,
+            String ca,
+            String bufferSeconds,
+            String hostHeader);
 
     private static native double aspect(long handle);
+
+    private static native double fps(long handle);
 
     private static native double radioPosition(long handle);
 

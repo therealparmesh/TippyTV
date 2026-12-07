@@ -36,6 +36,7 @@ typedef struct {
     int ended;
     int fatal;
     double aspect;
+    double fps;
     double metrics[METRIC_COUNT];
     int metric_available[METRIC_COUNT];
     char decoder[33];
@@ -77,7 +78,7 @@ static int option(JNIEnv *env, Player *p, const char *key, const char *value) {
 
 JNIEXPORT jlong JNICALL Java_com_parmesh_livetv_MpvPlayer_create(
     JNIEnv *env, jclass type, jobject surface, jstring url, jstring agent,
-    jstring ca, jstring buffer_seconds) {
+    jstring ca, jstring buffer_seconds, jstring host_header) {
     Player *p = calloc(1, sizeof(*p));
     if (!p) {
         failure(env, "Cannot allocate mpv player");
@@ -120,7 +121,9 @@ JNIEXPORT jlong JNICALL Java_com_parmesh_livetv_MpvPlayer_create(
         {"network-timeout", "60"},
         {"tls-verify", "yes"},
         {"ytdl", "no"},
+        {"sid", "no"},
         {"pause", "yes"},
+        {"mute", "yes"},
         {"volume", "0"}};
     for (size_t i = 0; i < sizeof(options) / sizeof(options[0]); i++)
         if (option(env, p, options[i][0], options[i][1]) < 0)
@@ -133,6 +136,21 @@ JNIEXPORT jlong JNICALL Java_com_parmesh_livetv_MpvPlayer_create(
             goto fail;
         int result = option(env, p, strings[i], value);
         (*env)->ReleaseStringUTFChars(env, values[i], value);
+        if (result < 0)
+            goto fail;
+    }
+    if (host_header) {
+        const char *host = (*env)->GetStringUTFChars(env, host_header, NULL);
+        if (!host)
+            goto fail;
+        int result = 0;
+        if (host[0]) {
+            char header[320];
+            int n = snprintf(header, sizeof(header), "Host: %s", host);
+            if (n > 0 && (size_t)n < sizeof(header))
+                result = option(env, p, "http-header-fields", header);
+        }
+        (*env)->ReleaseStringUTFChars(env, host_header, host);
         if (result < 0)
             goto fail;
     }
@@ -151,6 +169,7 @@ JNIEXPORT jlong JNICALL Java_com_parmesh_livetv_MpvPlayer_create(
                          MPV_FORMAT_STRING);
     mpv_observe_property(p->mpv, 2, "current-tracks/video/image",
                          MPV_FORMAT_FLAG);
+    mpv_observe_property(p->mpv, 3, "container-fps", MPV_FORMAT_DOUBLE);
     const char *path = (*env)->GetStringUTFChars(env, url, NULL);
     if (!path)
         goto fail;
@@ -175,7 +194,7 @@ JNIEXPORT jint JNICALL Java_com_parmesh_livetv_MpvPlayer_poll(JNIEnv *env,
                                                               jclass type,
                                                               jlong handle) {
     Player *p = (Player *)(intptr_t)handle;
-    for (int i = 0; i < 64; i++) {
+    for (int i = 0; i < 2048; i++) {
         mpv_event *event = mpv_wait_event(p->mpv, 0);
         if (event->event_id == MPV_EVENT_NONE)
             break;
@@ -192,6 +211,10 @@ JNIEXPORT jint JNICALL Java_com_parmesh_livetv_MpvPlayer_poll(JNIEnv *env,
             if (event->reply_userdata == 2)
                 p->still_image = property->format == MPV_FORMAT_FLAG &&
                                  property->data && *(int *)property->data;
+            if (event->reply_userdata == 3)
+                p->fps = property->format == MPV_FORMAT_DOUBLE && property->data
+                             ? *(double *)property->data
+                             : 0;
             if (event->reply_userdata >= METRIC_EVENT &&
                 event->reply_userdata < DECODER_EVENT) {
                 size_t i = event->reply_userdata - METRIC_EVENT;
@@ -230,6 +253,12 @@ JNIEXPORT jint JNICALL Java_com_parmesh_livetv_MpvPlayer_poll(JNIEnv *env,
 JNIEXPORT jdouble JNICALL Java_com_parmesh_livetv_MpvPlayer_aspect(
     JNIEnv *env, jclass type, jlong handle) {
     return ((Player *)(intptr_t)handle)->aspect;
+}
+
+JNIEXPORT jdouble JNICALL Java_com_parmesh_livetv_MpvPlayer_fps(JNIEnv *env,
+                                                                jclass type,
+                                                                jlong handle) {
+    return ((Player *)(intptr_t)handle)->fps;
 }
 
 JNIEXPORT jdouble JNICALL Java_com_parmesh_livetv_MpvPlayer_radioPosition(

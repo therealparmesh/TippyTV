@@ -1,8 +1,13 @@
 package com.parmesh.livetv;
 
-import static org.junit.Assert.*;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertThrows;
+
+import okhttp3.HttpUrl;
 
 import org.junit.Test;
+
+import java.io.IOException;
 
 public class JellyfinUrlTest {
     @Test
@@ -45,7 +50,18 @@ public class JellyfinUrlTest {
                         "//provider.test/video.ts",
                         "http://server.test:8097/video.ts",
                         "https://server.test:8098/video.ts"
-                    }) assertThrows(java.io.IOException.class, () -> client.playbackUrl(remote));
+                    }) assertThrows(IOException.class, () -> client.playbackUrl(remote));
         }
+    }
+
+    @Test
+    public void nativeHostHeaderPreservesVirtualHostWhenIpRewritten() {
+        HttpUrl localDefault = HttpUrl.get("http://jellyfin.local/live.m3u8");
+        HttpUrl localPort = HttpUrl.get("http://jellyfin.local:8096/live.m3u8");
+        HttpUrl ipDefault = HttpUrl.get("http://10.0.0.5/live.m3u8");
+        HttpUrl ipPort = HttpUrl.get("http://10.0.0.5:8096/live.m3u8");
+        assertEquals("jellyfin.local", Jellyfin.nativeHostHeader(localDefault, ipDefault));
+        assertEquals("jellyfin.local:8096", Jellyfin.nativeHostHeader(localPort, ipPort));
+        assertEquals("", Jellyfin.nativeHostHeader(localDefault, localDefault));
     }
 }

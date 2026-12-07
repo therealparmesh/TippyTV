@@ -63,7 +63,9 @@ public final class MainActivity extends ComponentActivity {
     private static final int BAR = 0xff44475a, FOCUS = 0xff514965;
     static final int TEXT = 0xfff8f8f2, DIM = 0xffc8c9d4, ACCENT = 0xffbd93f9, PRIMARY = 0xff49415e;
     private static final int GUIDE_BATCH = 16;
-    private static final int GUIDE_HOURS = 3, WATCH_BAR_HEIGHT = 81;
+    static final int GUIDE_HOURS = 3;
+    static final int GUIDE_DAYS = 7;
+    private static final int WATCH_BAR_HEIGHT = 81;
     private static final long LOADING_REFRESH_MS = 1_000;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService accounts = Executors.newSingleThreadExecutor();
@@ -1624,7 +1626,7 @@ public final class MainActivity extends ComponentActivity {
         TvSource server = api;
         long initial = GuideCache.window(System.currentTimeMillis());
         long step = GUIDE_HOURS * 3_600_000L;
-        long limit = initial + 7 * 86_400_000L;
+        long limit = initial + GUIDE_DAYS * 86_400_000L;
         long[] window = {initial};
         TvDialog dialog = new TvDialog(this, channel.label());
         TextView caption = text("", 16, ACCENT);
