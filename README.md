@@ -35,16 +35,17 @@ The TV hosts the HTTPS form and keeps its certificate keys locally. First-time s
 
 ## Watch live TV
 
-| To…                       | Use…                                                                                                                                                                                     |
-| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Preview or go full screen | Press **Select** on a channel to preview it. Press it again to go full screen.                                                                                                           |
-| Show playback controls    | Press a direction, **Select**, or **Menu** in full screen. **Back** returns to the channel list and keeps the inset open.                                                                |
-| Pause or resume           | Press **Play/Pause** on the remote or use **Pause** and **Resume live** on screen.                                                                                                       |
-| Browse by category        | Open **Categories** and choose a group. Choose **All channels** to clear the category and search.                                                                                        |
-| Browse a long lineup      | From a channel, press **Left** for **−50**, **+50**, and **A–Z**. Use **A–Z** to jump to a letter or either end of the current list. Press **Up** after paging to focus the destination. |
-| Save a favorite           | Hold **Select** and choose **Add favorite**. Switch between **Favorites** and **All channels** to change views and clear the search.                                                     |
-| Read the guide            | Open **Guide**. **Earlier** and **Later** move three hours at a time. **Now** returns to the current window.                                                                             |
-| Watch two channels        | Hold **Select** on the second channel and choose **Play in inset**. **Swap** changes which channel has audio. **Close inset** stops the second stream.                                   |
+| To…                         | Use…                                                                                                                                                                                                                                                  |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Preview or go full screen   | Press **Select** on a channel to preview it. Press it again to go full screen.                                                                                                                                                                        |
+| Change channels full screen | Press **Channel Up** or **Channel Down** in full screen to tune the previous or next channel in your current list.                                                                                                                                    |
+| Show playback controls      | Press a direction, **Select**, or **Menu** in full screen. Controls include **Channels**, **Pause/Resume**, **Guide**, and inset actions (**Swap**, **Close inset**, **Retry inset**). **Back** returns to the channel list and keeps the inset open. |
+| Pause or resume             | Press **Play/Pause** on the remote or use **Pause** and **Resume live** on screen.                                                                                                                                                                    |
+| Browse by category          | Open **Categories** and choose a group. Choose **All channels** to clear the category and search.                                                                                                                                                     |
+| Browse a long lineup        | From a channel, press **Left** for **−50**, **+50**, and **A–Z**. Use **A–Z** to jump to a letter or either end of the current list. Press **Up** after paging to focus the destination.                                                              |
+| Save a favorite             | Hold **Select** and choose **Add favorite**. Switch between **Favorites** and **All channels** to change views and clear the search.                                                                                                                  |
+| Read the guide              | Open **Guide** from the toolbar, channel menu, or full screen. **Earlier** and **Later** move three hours at a time, **Now** returns to the current window, and **Watch** tunes the channel.                                                          |
+| Watch two channels          | Hold **Select** on the second channel and choose **Play in inset**. **Swap** changes which channel has audio. Choose **Close inset** in full screen or by holding **Select** on the inset channel to stop the second stream.                          |
 
 With more than 50 categories, press **Left** in the category list to reach **−50**, **+50**, and **A–Z**. Press **Up** after paging to focus the destination. Press **Select** on a category to apply it, or **Back** to keep your current view.
 
@@ -59,8 +60,8 @@ With **Profile → Low-quality content filter** enabled, TippyTV hides channels 
 - **The TV is refreshing channels.** You can browse and tune from the last saved lineup while TippyTV checks for changes. A failed refresh keeps that lineup available. Returning to the app retries a failed refresh, or you can choose **Profile → Refresh channels**. If an Xtream provider previously supplied categories and its category request fails, you’ll see **Refresh needed** and can keep browsing the saved groups. A successful refresh removes channels that are gone. Signing out, removing the profile, or revoked Jellyfin access clears the saved lineup.
 - **Channels load from scratch.** A new profile, an evicted cache, or a compressed lineup over the 25 MiB per-profile cache limit requires a fresh download.
 - **The guide is empty.** Check that your provider has listings for the selected time. For Xtream and M3U, the channel's `epg_channel_id` or `tvg-id` must match the XMLTV channel ID. Listings load as you browse and stay in memory while the app runs.
-- **The stream stopped.** Use **Try again** in playback. For Jellyfin, hold **Select** on the channel and choose **Try a compatible stream** to request H.264/AAC conversion if your server permits it.
-- **The source won't connect.** Check the host and port, and grant local network access if prompted. A Jellyfin `.local` hostname needs multicast DNS on the network.
+- **The stream stopped.** Use **Try again** in playback. For Jellyfin, TippyTV automatically requests a compatible H.264/AAC stream if the TV's hardware decoder rejects a channel; you can also choose **Compatible** in playback or hold **Select** on the channel and choose **Try a compatible stream** if your server permits it.
+- **The source won't connect.** Check the host and port, and grant local network access if prompted. A `.local` hostname needs multicast DNS on the network.
 - **The phone setup page won't open.** Check that both devices are on the same network. Guest network isolation, a VPN, or DNS rebinding protection can block access. Use **Try again** on the TV or finish setup with the remote.
 
 ## Contributing
@@ -69,4 +70,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for build, test, and release instructions
 
 ## License
 
-TippyTV's original code is under the [MIT License](LICENSE). The APK includes GPL-enabled mpv and FFmpeg, so the combined app is distributed under [GPLv3](app/src/main/assets/licenses/GPL-3.0.txt). [Native playback dependencies](third_party/mpv/README.md) · [Dracula CSS license](phone/Dracula-LICENSE.txt)
+TippyTV's original code is under the [MIT License](LICENSE). The APK includes GPL-enabled mpv and FFmpeg, so the combined app is distributed under [GPLv3](app/src/main/assets/licenses/GPL-3.0.txt). [Native playback dependencies](third_party/mpv/README.md)

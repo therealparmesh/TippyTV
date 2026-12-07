@@ -1,9 +1,17 @@
 package com.parmesh.livetv;
 
+import static android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
+
+import android.content.res.ColorStateList;
 import android.text.InputType;
+import android.view.Gravity;
+import android.view.View;
+import android.view.inputmethod.EditorInfo;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.TextView;
 
 import okhttp3.HttpUrl;
 
@@ -11,6 +19,7 @@ import org.json.JSONObject;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -25,9 +34,12 @@ final class PlaylistSetup {
     private Map<String, String> gistFiles = Map.of();
     private String gistPage = "";
     private String selectedPlaylist;
-    private String name = "", location = "", guide = "";
+    private String name = "";
+    private String location = "";
+    private String guide = "";
     private final boolean xtream;
-    private String username = "", password = "";
+    private String username = "";
+    private String password = "";
 
     PlaylistSetup(MainActivity activity, Executor worker, boolean xtream) {
         this.activity = activity;
@@ -45,10 +57,14 @@ final class PlaylistSetup {
     }
 
     void show() {
-        show(false);
+        show(false, "");
     }
 
     private void show(boolean submitted) {
+        show(submitted, "");
+    }
+
+    private void show(boolean submitted, String initialError) {
         TvDialog dialog =
                 new TvDialog(
                         activity,
@@ -67,24 +83,43 @@ final class PlaylistSetup {
                         xtream ? username : guide,
                         !xtream);
         EditText secret = xtream ? field(dialog, R.string.password, password, false) : null;
-        if (secret != null)
+        chainNext(title, address);
+        chainNext(address, detail);
+        if (secret != null) {
             secret.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+            chainNext(detail, secret);
+        }
+        TextView feedback = activity.text(initialError, 15, MainActivity.ACCENT);
+        feedback.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        feedback.setVisibility(initialError.isBlank() ? View.GONE : View.VISIBLE);
+        dialog.add(feedback, 8);
+        Consumer<String> showError =
+                message -> {
+                    feedback.setText(message);
+                    feedback.setVisibility(View.VISIBLE);
+                };
         Button next =
                 activity.button(
                         R.string.profile_continue,
                         () -> {
+                            feedback.setVisibility(View.GONE);
                             name = title.getText().toString().trim();
                             if (name.isEmpty()) {
-                                title.setError(activity.getString(R.string.profile_name_required));
+                                showError.accept(
+                                        activity.getString(R.string.profile_name_required));
                                 title.requestFocus();
                                 return;
                             }
                             location = address.getText().toString().trim();
-                            HttpUrl base = HttpUrl.parse(location);
+                            String parsedLocation =
+                                    xtream && !location.isEmpty() && !location.contains("://")
+                                            ? "http://" + location
+                                            : location;
+                            HttpUrl base = HttpUrl.parse(parsedLocation);
                             if (base == null) {
-                                address.requestFocus();
-                                address.setError(
+                                showError.accept(
                                         activity.getString(R.string.playlist_url_required));
+                                address.requestFocus();
                                 return;
                             }
                             if (xtream) {
@@ -92,35 +127,37 @@ final class PlaylistSetup {
                                         || base.fragment() != null
                                         || !base.username().isEmpty()
                                         || !base.password().isEmpty()) {
-                                    address.setError(
+                                    showError.accept(
                                             activity.getString(R.string.xtream_server_required));
                                     address.requestFocus();
                                     return;
                                 }
+                                location = parsedLocation;
                                 username = detail.getText().toString().trim();
                                 password = secret.getText().toString();
                                 if (username.isEmpty()) {
-                                    detail.setError(activity.getString(R.string.enter_username));
+                                    showError.accept(activity.getString(R.string.enter_username));
                                     detail.requestFocus();
                                     return;
                                 }
                                 if (password.isEmpty()) {
-                                    secret.setError(activity.getString(R.string.enter_password));
+                                    showError.accept(activity.getString(R.string.enter_password));
                                     secret.requestFocus();
                                     return;
                                 }
                             } else {
                                 guide = detail.getText().toString().trim();
                                 if (!guide.isEmpty() && HttpUrl.parse(guide) == null) {
-                                    detail.requestFocus();
-                                    detail.setError(
+                                    showError.accept(
                                             activity.getString(R.string.playlist_url_required));
+                                    detail.requestFocus();
                                     return;
                                 }
                             }
                             dialog.dismiss();
                             activity.requestLocalNetwork(ok -> {
-                                if (!ok) show();
+                                if (!ok)
+                                    show(false, activity.getString(R.string.local_network_access));
                                 else if (xtream)
                                     checkPlaylist(
                                             Jellyfin.Session.xtream(
@@ -128,10 +165,28 @@ final class PlaylistSetup {
                                 else choose(location, false);
                             });
                         });
+        next.setBackground(activity.focusBackground(MainActivity.PRIMARY));
         MainActivity.submitOnDone(xtream ? secret : detail, next);
-        dialog.add(next, 10);
+        if (secret != null) {
+            LinearLayout actions = new LinearLayout(activity);
+            Button reveal = MainActivity.passwordToggle(activity, secret);
+            LinearLayout.LayoutParams primarySize =
+                    new LinearLayout.LayoutParams(0, activity.dp(44), 1);
+            primarySize.rightMargin = activity.dp(8);
+            actions.addView(next, primarySize);
+            actions.addView(reveal, new LinearLayout.LayoutParams(WRAP_CONTENT, activity.dp(44)));
+            dialog.add(actions, 10);
+        } else {
+            dialog.add(next, 10);
+        }
         dialog.show(title);
         if (submitted) next.performClick();
+    }
+
+    private static void chainNext(EditText current, EditText next) {
+        current.setImeOptions(EditorInfo.IME_ACTION_NEXT | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        current.setNextFocusForwardId(next.getId());
+        current.setNextFocusDownId(next.getId());
     }
 
     private EditText field(TvDialog dialog, int label, String initial, boolean url) {
@@ -139,8 +194,15 @@ final class PlaylistSetup {
                 activity.edit(
                         activity.getString(label),
                         InputType.TYPE_CLASS_TEXT | (url ? InputType.TYPE_TEXT_VARIATION_URI : 0));
+        field.setId(View.generateViewId());
         field.setText(initial);
-        dialog.add(field, 8);
+        TextView caption = activity.text(activity.getString(label), 14, MainActivity.DIM);
+        caption.setLabelFor(field.getId());
+        caption.setOnClickListener(view -> field.requestFocusFromTouch());
+        caption.setFocusable(false);
+        dialog.add(caption, 6);
+        dialog.add(field, 2);
+        field.getLayoutParams().height = activity.dp(42);
         return field;
     }
 
@@ -165,7 +227,7 @@ final class PlaylistSetup {
                 });
     }
 
-    private static Map<String, String> gistFiles(HttpUrl url) throws Exception {
+    static HttpUrl gistApiUrl(HttpUrl url) throws IOException {
         List<String> parts = new ArrayList<>(url.pathSegments());
         parts.removeIf(String::isEmpty);
         if (parts.isEmpty() || parts.size() > 3) throw new IOException();
@@ -173,27 +235,25 @@ final class PlaylistSetup {
         String revision = parts.size() == 3 ? parts.get(2) : "";
         if (!id.matches("[a-fA-F0-9]+") || !revision.isEmpty() && !revision.matches("[a-fA-F0-9]+"))
             throw new IOException();
-        JSONObject gist =
-                new JSONObject(
-                        PlaylistSource.text(
-                                HttpUrl.get(
-                                        "https://api.github.com/gists/"
-                                                + id
-                                                + (revision.isEmpty() ? "" : "/" + revision)),
-                                8_000_000));
+        return HttpUrl.get(
+                "https://api.github.com/gists/" + id + (revision.isEmpty() ? "" : "/" + revision));
+    }
+
+    private static Map<String, String> gistFiles(HttpUrl url) throws Exception {
+        HttpUrl apiUrl = gistApiUrl(url);
+        boolean pinned = apiUrl.pathSegments().size() > 2;
+        JSONObject gist = new JSONObject(PlaylistSource.text(apiUrl, 8_000_000));
         if (gist.optBoolean("truncated")) throw new IOException();
         JSONObject files = gist.getJSONObject("files");
         Map<String, String> result = new TreeMap<>();
-        var filenames = files.keys();
+        Iterator<String> filenames = files.keys();
         while (filenames.hasNext()) {
             String filename = filenames.next();
             HttpUrl raw = HttpUrl.get(files.getJSONObject(filename).getString("raw_url"));
             if (!raw.host().equals("gist.githubusercontent.com") || !raw.isHttps())
                 throw new IOException();
             // GitHub returns a revision-pinned raw URL. Follow edits for an unpinned page.
-            if (revision.isEmpty()
-                    && raw.pathSize() == 5
-                    && raw.pathSegments().get(2).equals("raw"))
+            if (!pinned && raw.pathSize() == 5 && raw.pathSegments().get(2).equals("raw"))
                 raw = raw.newBuilder().removePathSegment(3).build();
             result.put(filename, raw.toString());
         }
@@ -210,26 +270,30 @@ final class PlaylistSetup {
                                 : activity.getString(R.string.choose_playlist_file));
         LinearLayout rows = activity.vertical();
         picker.scroll(rows, 190);
-        for (var file : gistFiles.entrySet()) {
+        for (Map.Entry<String, String> file : gistFiles.entrySet()) {
             String raw = file.getValue();
+            if (guideStep && guide.isEmpty() && raw.equals(selectedPlaylist)) continue;
             Button item =
                     picker.action(
                             file.getKey(),
                             () -> {
                                 if (!guideStep && guide.isEmpty()) {
                                     selectedPlaylist = raw;
-                                    pickFile(true);
+                                    if (gistFiles.size() == 1) selected("", true);
+                                    else pickFile(true);
                                 } else selected(raw, guideStep);
                             });
             item.setMinimumHeight(activity.dp(44));
             rows.addView(item);
         }
-        if (guideStep) picker.add(picker.action(R.string.skip_guide, () -> selected("", true)), 8);
+        Button skip =
+                guideStep ? picker.action(R.string.skip_guide, () -> selected("", true)) : null;
+        if (skip != null) picker.add(skip, 8);
         picker.onCancel(() -> {
             if (guideStep && guide.isEmpty()) pickFile(false);
             else show();
         });
-        picker.show(rows.getChildAt(0));
+        picker.show(rows.getChildCount() > 0 ? rows.getChildAt(0) : skip);
     }
 
     private void selected(String url, boolean guideStep) {
@@ -265,8 +329,18 @@ final class PlaylistSetup {
 
     private <T> void load(int title, int error, Callable<T> request, Consumer<T> success) {
         TvDialog dialog = new TvDialog(activity, activity.getString(title));
+        LinearLayout status = new LinearLayout(activity);
+        status.setGravity(Gravity.CENTER_VERTICAL);
+        ProgressBar spinner = new ProgressBar(activity);
+        spinner.setIndeterminateTintList(ColorStateList.valueOf(MainActivity.ACCENT));
+        LinearLayout.LayoutParams spinSize =
+                new LinearLayout.LayoutParams(activity.dp(22), activity.dp(22));
+        spinSize.rightMargin = activity.dp(10);
+        status.addView(spinner, spinSize);
+        status.addView(activity.text(activity.getString(title), 16, MainActivity.DIM));
+        dialog.add(status, 12);
         Button cancel = dialog.action(R.string.cancel, this::show);
-        dialog.add(cancel, 8);
+        dialog.add(cancel, 12);
         dialog.onCancel(this::show);
         dialog.show(cancel);
         worker.execute(() -> {
@@ -275,13 +349,8 @@ final class PlaylistSetup {
                 T value = request.call();
                 finish = () -> success.accept(value);
             } catch (Exception failure) {
-                finish =
-                        () -> {
-                            android.widget.Toast.makeText(
-                                            activity, error, android.widget.Toast.LENGTH_LONG)
-                                    .show();
-                            show();
-                        };
+                String message = formatError(error, failure);
+                finish = () -> show(false, message);
             }
             Runnable result = finish;
             activity.runOnUiThread(() -> {
@@ -290,5 +359,29 @@ final class PlaylistSetup {
                 result.run();
             });
         });
+    }
+
+    private String formatError(int fallback, Exception failure) {
+        String detail = failure.getMessage();
+        if (detail != null && !detail.isBlank() && fallback != R.string.gist_read_failed) {
+            if (detail.startsWith("Could not download source (") && detail.endsWith(").")) {
+                String reason = detail.substring(27, detail.length() - 2);
+                return activity.getString(
+                        xtream
+                                ? R.string.xtream_read_failed_detail
+                                : R.string.playlist_read_failed_detail,
+                        reason);
+            }
+            if (detail.equals("File is too large.")
+                    || detail.equals("Playlist contains no playable channels.")
+                    || detail.equals("Xtream returned no live channels.")) {
+                return activity.getString(
+                        xtream
+                                ? R.string.xtream_read_failed_detail
+                                : R.string.playlist_read_failed_detail,
+                        detail.substring(0, detail.length() - 1));
+            }
+        }
+        return activity.getString(fallback);
     }
 }

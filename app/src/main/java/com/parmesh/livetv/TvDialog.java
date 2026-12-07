@@ -1,5 +1,8 @@
 package com.parmesh.livetv;
 
+import static android.view.ViewGroup.LayoutParams.MATCH_PARENT;
+import static android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
+
 import android.app.Dialog;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -49,7 +52,8 @@ final class TvDialog {
 
     void add(View view, int top) {
         LinearLayout.LayoutParams size =
-                new LinearLayout.LayoutParams(-1, view instanceof Button ? activity.dp(44) : -2);
+                new LinearLayout.LayoutParams(
+                        MATCH_PARENT, view instanceof Button ? activity.dp(44) : WRAP_CONTENT);
         size.topMargin = activity.dp(top);
         card.addView(view, size);
     }
@@ -96,7 +100,8 @@ final class TvDialog {
         scroll.setBackground(activity.focusBackground(MainActivity.BG));
         scroll.setPadding(activity.dp(12), activity.dp(8), activity.dp(12), activity.dp(8));
         scroll.addView(content);
-        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(-1, activity.dp(height));
+        LinearLayout.LayoutParams size =
+                new LinearLayout.LayoutParams(MATCH_PARENT, activity.dp(height));
         size.topMargin = activity.dp(12);
         card.addView(scroll, size);
         return scroll;
@@ -110,10 +115,19 @@ final class TvDialog {
         window.setGravity(Gravity.CENTER);
         dialog.show();
         activity.dialogs.add(this);
-        int width = activity.getWindow().getDecorView().getWidth();
-        window.setLayout(
-                Math.min(activity.dp(580), Math.max(activity.dp(240), width - activity.dp(32))),
-                ViewGroup.LayoutParams.WRAP_CONTENT);
+        View decor = activity.getWindow().getDecorView();
+        int width = decor.getWidth();
+        int height = decor.getHeight();
+        int dialogWidth =
+                Math.min(activity.dp(580), Math.max(activity.dp(240), width - activity.dp(32)));
+        window.setLayout(dialogWidth, WRAP_CONTENT);
+        if (height > 0) {
+            int maxHeight = Math.max(activity.dp(240), height - activity.dp(48));
+            card.post(() -> {
+                if (dialog.isShowing() && card.getHeight() > maxHeight)
+                    window.setLayout(dialogWidth, maxHeight);
+            });
+        }
         if (focus != null) {
             focus.requestFocusFromTouch();
             card.post(() -> {

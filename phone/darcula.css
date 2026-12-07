@@ -1,0 +1,14 @@
+:root {
+  --darcula-bg: #2b2b2b;
+  --darcula-panel: #3c3f41;
+  --darcula-surface: #45494a;
+  --darcula-button: #4c5052;
+  --darcula-fg: #dedede;
+  --darcula-text: #bbbbbb;
+  --darcula-disabled: #777777;
+  --darcula-border: #646464;
+  --darcula-accent: #589df6;
+  --darcula-primary: #365880;
+  --darcula-primary-border: #4c708c;
+  --darcula-focus: #5eacd0;
+}

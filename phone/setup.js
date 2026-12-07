@@ -23,7 +23,30 @@ function configure() {
   form.querySelector('button[type="submit"]').disabled = !method.value;
   byId("addressLabel").textContent = playlist
     ? "Playlist URL or Gist"
-    : "Server address";
+    : xtream
+      ? "Server URL (http:// or https://)"
+      : "Server address";
+  byId("name").placeholder = "Living room";
+  byId("address").placeholder = playlist
+    ? "https://example.com/channels.m3u"
+    : xtream
+      ? "https://provider.example:8080"
+      : "http://192.168.1.10:8096";
+  byId("guide").placeholder = "https://example.com/guide.xml";
+}
+function validUrl(value, allowDefaultHttp) {
+  const trimmed = value.trim();
+  if (!trimmed) return false;
+  const candidate =
+    allowDefaultHttp && !trimmed.includes("://")
+      ? "http://" + trimmed
+      : trimmed;
+  try {
+    const url = new URL(candidate);
+    return url.protocol === "http:" || url.protocol === "https:";
+  } catch {
+    return false;
+  }
 }
 function finish(message) {
   form.reset();
@@ -33,6 +56,26 @@ function finish(message) {
 let pending = false;
 async function send(cancel) {
   if (pending) return;
+  if (!cancel) {
+    const playlist = method.value === "playlist";
+    if (!validUrl(byId("address").value, !playlist)) {
+      byId("message").textContent = playlist
+        ? "Enter an HTTP or HTTPS playlist URL."
+        : "Enter a valid server address.";
+      byId("address").focus();
+      return;
+    }
+    if (
+      playlist &&
+      byId("guide").value.trim() &&
+      !validUrl(byId("guide").value, false)
+    ) {
+      byId("message").textContent = "Enter an HTTP or HTTPS guide URL.";
+      byId("guide").focus();
+      return;
+    }
+    byId("message").textContent = "";
+  }
   pending = true;
   const data = { method: cancel ? "cancel" : method.value };
   if (!cancel)

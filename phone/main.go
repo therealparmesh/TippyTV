@@ -24,7 +24,7 @@ import (
 	"go.lucor.dev/lancert-cli/internal/cli"
 )
 
-//go:embed index.html setup.js dracula.css style.css Dracula-LICENSE.txt
+//go:embed index.html setup.js darcula.css style.css
 var assets embed.FS
 
 type submission struct {
@@ -57,7 +57,7 @@ func setupHandler(origin, token string, result chan<- submission) http.Handler {
 				http.NotFound(w, r)
 				return
 			}
-			w.Header().Set("Content-Type", map[string]string{"index.html": "text/html; charset=utf-8", "setup.js": "text/javascript", "style.css": "text/css", "dracula.css": "text/css", "Dracula-LICENSE.txt": "text/plain"}[file])
+			w.Header().Set("Content-Type", map[string]string{"index.html": "text/html; charset=utf-8", "setup.js": "text/javascript", "style.css": "text/css", "darcula.css": "text/css"}[file])
 			w.Write(data)
 			return
 		}
@@ -114,8 +114,17 @@ func run() error {
 	go func() { io.Copy(io.Discard, os.Stdin); os.Exit(0) }()
 	var details bytes.Buffer
 	args := []string{"lancert", "--config-dir", os.Args[2], "--accept-terms", "--dns-server", net.JoinHostPort(os.Args[3], "53"), ip.String()}
-	if err := cli.Run(args, strings.NewReader(""), &details, io.Discard); err != nil {
-		return err
+	provisioned := make(chan error, 1)
+	go func() {
+		provisioned <- cli.Run(args, strings.NewReader(""), &details, io.Discard)
+	}()
+	select {
+	case err := <-provisioned:
+		if err != nil {
+			return err
+		}
+	case <-time.After(3 * time.Minute):
+		return fmt.Errorf("certificate setup timed out")
 	}
 	fields := map[string]string{}
 	for _, line := range strings.Split(details.String(), "\n") {

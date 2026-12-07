@@ -8,8 +8,8 @@ body {
   color-scheme: dark;
   margin: 0;
   padding: 2rem 1.25rem;
-  background: var(--drac-bg);
-  color: var(--drac-fg);
+  background: var(--darcula-bg);
+  color: var(--darcula-fg);
   font:
     1rem/1.5 system-ui,
     sans-serif;
@@ -19,7 +19,7 @@ main {
   margin: auto;
 }
 header {
-  color: var(--drac-purple);
+  color: var(--darcula-accent);
   font-weight: 700;
 }
 h1 {
@@ -28,6 +28,7 @@ h1 {
 label {
   display: block;
   margin-bottom: 1rem;
+  color: var(--darcula-text);
 }
 input,
 select,
@@ -35,11 +36,11 @@ button {
   display: block;
   width: 100%;
   min-height: 3rem;
-  border: 1px solid var(--drac-comment);
+  border: 1px solid var(--darcula-border);
   border-radius: 0.5rem;
   padding: 0.6rem 0.8rem;
-  background: var(--drac-ui-bg-dark);
-  color: inherit;
+  background: var(--darcula-surface);
+  color: var(--darcula-fg);
   font: inherit;
 }
 input,
@@ -47,19 +48,22 @@ select {
   margin-top: 0.25rem;
 }
 :focus-visible {
-  outline: 3px solid var(--drac-cyan);
+  outline: 3px solid var(--darcula-focus);
   outline-offset: 2px;
 }
 button {
   margin-top: 0.6rem;
+  background: var(--darcula-button);
   font-weight: 600;
 }
 button[type="submit"] {
-  background: var(--drac-purple);
-  color: var(--drac-bg);
+  background: var(--darcula-primary);
+  border-color: var(--darcula-primary-border);
+  color: var(--darcula-fg);
 }
 
 button[type="submit"]:disabled {
-  background: var(--drac-ui-bg-dark);
-  color: var(--drac-comment);
+  background: var(--darcula-panel);
+  border-color: var(--darcula-border);
+  color: var(--darcula-disabled);
 }

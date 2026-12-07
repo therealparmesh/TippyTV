@@ -1,5 +1,8 @@
 package com.parmesh.livetv;
 
+import static android.view.ViewGroup.LayoutParams.MATCH_PARENT;
+import static android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
+
 import android.Manifest;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
@@ -15,6 +18,9 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.Settings;
+import android.support.v4.media.MediaMetadataCompat;
+import android.support.v4.media.session.MediaSessionCompat;
+import android.support.v4.media.session.PlaybackStateCompat;
 import android.text.InputType;
 import android.text.TextUtils;
 import android.view.Gravity;
@@ -22,6 +28,7 @@ import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
+import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
@@ -29,6 +36,7 @@ import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -36,15 +44,27 @@ import androidx.activity.ComponentActivity;
 import androidx.activity.OnBackPressedCallback;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
+import androidx.lifecycle.ViewModelProvider;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileDescriptor;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.PrintWriter;
+import java.nio.charset.StandardCharsets;
 import java.text.DateFormat;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -52,20 +72,34 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
+import java.util.stream.Collectors;
 
 public final class MainActivity extends ComponentActivity {
-    static final int BG = 0xff282a36, PANEL = 0xff30323f, EDGE = 0xff565968;
-    private static final int BAR = 0xff44475a, FOCUS = 0xff514965;
-    static final int TEXT = 0xfff8f8f2, DIM = 0xffc8c9d4, ACCENT = 0xffbd93f9, PRIMARY = 0xff49415e;
-    private static final int GUIDE_BATCH = 16;
+    static final int BG = 0xff2b2b2b;
+    static final int PANEL = 0xff3c3f41;
+    static final int EDGE = 0xff646464;
+    private static final int BAR = 0xff4c5052;
+    private static final int ACTIVE = 0xff0d293e;
+    private static final int FOCUS = 0xff214283;
+    private static final int DANGER = 0xff593d41;
+    private static final int DANGER_FOCUS = 0xff8b3c3c;
+    private static final int DANGER_EDGE = 0xffe74848;
+    static final int TEXT = 0xffdedede;
+    static final int DIM = 0xffa9b7c6;
+    static final int ACCENT = 0xff589df6;
+    static final int PRIMARY = 0xff365880;
+    private static final int DISABLED = 0xff777777;
+    private static final int VIDEO_BG = 0xff171719;
     static final int GUIDE_HOURS = 3;
     static final int GUIDE_DAYS = 7;
-    private static final int WATCH_BAR_HEIGHT = 81;
+    private static final int GUIDE_BATCH = 16;
+    private static final int WATCH_BAR_HEIGHT = 112;
     private static final long LOADING_REFRESH_MS = 1_000;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService accounts = Executors.newSingleThreadExecutor();
@@ -89,51 +123,80 @@ public final class MainActivity extends ComponentActivity {
     private TvSource api;
     private Jellyfin.Session profile;
     private Playback player;
+    private MediaSessionCompat mediaSession;
+    private String playingPrimaryId = "";
+    private String playingSecondaryId = "";
     private boolean qualityFilter;
-    private List<Channels.Channel> fullLineup = List.of(), filteredLineup = List.of();
+    private List<Channels.Channel> fullLineup = List.of();
+    private List<Channels.Channel> filteredLineup = List.of();
     private Set<String> favorites = Set.of();
     private Map<String, Integer> jumps = Map.of();
     private Channels.Channel selected;
-    private Channels.Channel resumeMain, resumeInset;
-    private boolean resumeMainPaused, resumeInsetPaused;
-    private String query = "", category = "";
+    private Channels.Channel resumeMain;
+    private Channels.Channel resumeInset;
+    private boolean resumeMainPaused;
+    private boolean resumeInsetPaused;
+    private boolean resumeMainFallback;
+    private boolean resumeInsetFallback;
+    private String query = "";
+    private String category = "";
     private Channels.Channel beforeFavorites;
     private Map<String, Integer> categories = Map.of();
     private List<Channels.Channel> indexedLineup;
     private String loadProblem;
-    private boolean favoritesOnly,
-            catalogBusy,
-            guideBusy,
-            fullscreen,
-            foreground,
-            destroyed,
-            signingOut;
+    private boolean favoritesOnly;
+    private boolean catalogBusy;
+    private boolean guideBusy;
+    private boolean fullscreen;
+    private boolean foreground;
+    private boolean destroyed;
+    private boolean signingOut;
     private volatile int visibleGeneration;
     private int focusedPosition;
     private boolean resetSelection;
     private String pendingJump;
     private long guideWindow = Long.MIN_VALUE;
-    private long noGuideUntil, guideCheckedUntil, guideBackoffUntil;
+    private long noGuideUntil;
+    private long guideCheckedUntil;
+    private long guideBackoffUntil;
     private int guideGeneration;
     private volatile long catalogGeneration;
-    private FrameLayout root, video, inset;
-    private LinearLayout shell, emptyState, pager;
+    private FrameLayout root;
+    private FrameLayout video;
+    private FrameLayout inset;
+    private LinearLayout shell;
+    private LinearLayout emptyState;
+    private LinearLayout pager;
     private View previewSlot;
     private FrameLayout mainPicture;
-    private HorizontalScrollView watchOverlay;
+    private View watchOverlay;
     private int revealKey = KeyEvent.KEYCODE_UNKNOWN;
-    private TextView count,
-            empty,
-            selectedName,
-            programText,
-            mainMessage,
-            insetMessage,
-            watchTitle,
-            watchStatus,
-            previewLabel;
-    private Button filterButton, queryButton, categoryButton, guideButton, profileButton;
-    private Button watchSwap, watchClose, watchRetry, watchPause;
-    private Button returnToChannels, emptyAction;
+    private TextView count;
+    private TextView empty;
+    private TextView selectedName;
+    private TextView programText;
+    private TextView mainMessage;
+    private TextView insetMessage;
+    private TextView watchTitle;
+    private TextView watchStatus;
+    private TextView previewLabel;
+    private Button filterButton;
+    private Button queryButton;
+    private Button categoryButton;
+    private Button guideButton;
+    private Button profileButton;
+    private boolean queryButtonActive;
+    private boolean filterButtonActive;
+    private boolean categoryButtonActive;
+    private Button watchSwap;
+    private Button watchClose;
+    private Button watchRetry;
+    private Button watchRetryInset;
+    private Button watchCompatible;
+    private Button watchGuide;
+    private Button watchPause;
+    private Button returnToChannels;
+    private Button emptyAction;
     private Consumer<Boolean> pendingNetworkAction;
     private final ActivityResultLauncher<String> networkPermission =
             registerForActivityResult(
@@ -185,9 +248,11 @@ public final class MainActivity extends ComponentActivity {
             new Runnable() {
                 @Override
                 public void run() {
-                    if (!foreground || destroyed) return;
-                    refreshGuideRows();
-                    scheduleGuide();
+                    if (!foreground || destroyed || signIn != null || api == null) return;
+                    if (!fullscreen) {
+                        refreshGuideRows();
+                        scheduleGuide();
+                    }
                     ui.postDelayed(this, 30_000);
                 }
             };
@@ -247,7 +312,7 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private void finishNetworkRequest(boolean granted) {
-        var action = pendingNetworkAction;
+        Consumer<Boolean> action = pendingNetworkAction;
         pendingNetworkAction = null;
         if (action != null && !destroyed) action.accept(granted);
     }
@@ -289,7 +354,7 @@ public final class MainActivity extends ComponentActivity {
         ViewCompat.setOnApplyWindowInsetsListener(
                 screen,
                 (view, insets) -> {
-                    var safe =
+                    Insets safe =
                             insets.getInsets(
                                     WindowInsetsCompat.Type.displayCutout()
                                             | WindowInsetsCompat.Type.ime());
@@ -335,21 +400,58 @@ public final class MainActivity extends ComponentActivity {
         return view;
     }
 
+    private static int withAlpha(int color, int alpha) {
+        return (color & 0x00ffffff) | (alpha << 24);
+    }
+
     GradientDrawable box(int color, int border, int radius) {
+        return box(color, border, radius, 2);
+    }
+
+    GradientDrawable box(int color, int border, int radius, int strokeDp) {
         GradientDrawable shape = new GradientDrawable();
         shape.setColor(color);
         shape.setCornerRadius(dp(radius));
-        if (border != 0) shape.setStroke(dp(2), border);
+        if (border != 0) shape.setStroke(dp(strokeDp), border);
         return shape;
     }
 
     StateListDrawable focusBackground(int normal) {
         StateListDrawable states = new StateListDrawable();
         states.addState(new int[] {-android.R.attr.state_enabled}, box(BG, 0, 5));
-        states.addState(new int[] {android.R.attr.state_focused}, box(FOCUS, ACCENT, 5));
-        states.addState(new int[] {android.R.attr.state_pressed}, box(FOCUS, ACCENT, 5));
+        states.addState(new int[] {android.R.attr.state_focused}, box(FOCUS, ACCENT, 5, 3));
+        states.addState(new int[] {android.R.attr.state_pressed}, box(FOCUS, ACCENT, 5, 3));
         states.addState(new int[0], box(normal, 0, 5));
         return states;
+    }
+
+    StateListDrawable dangerBackground() {
+        StateListDrawable states = new StateListDrawable();
+        states.addState(new int[] {-android.R.attr.state_enabled}, box(BG, 0, 5));
+        states.addState(
+                new int[] {android.R.attr.state_focused}, box(DANGER_FOCUS, DANGER_EDGE, 5, 3));
+        states.addState(
+                new int[] {android.R.attr.state_pressed}, box(DANGER_FOCUS, DANGER_EDGE, 5, 3));
+        states.addState(new int[0], box(DANGER, 0, 5));
+        return states;
+    }
+
+    static Button passwordToggle(MainActivity activity, EditText password) {
+        boolean[] visible = {false};
+        Button toggle = activity.button(R.string.show_password, null);
+        toggle.setTextSize(14);
+        toggle.setOnClickListener(view -> {
+            visible[0] = !visible[0];
+            int cursor = password.getSelectionEnd();
+            password.setInputType(
+                    InputType.TYPE_CLASS_TEXT
+                            | (visible[0]
+                                    ? InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                                    : InputType.TYPE_TEXT_VARIATION_PASSWORD));
+            if (cursor >= 0) password.setSelection(Math.min(cursor, password.length()));
+            toggle.setText(visible[0] ? R.string.hide_password : R.string.show_password);
+        });
+        return toggle;
     }
 
     Button button(int label, Runnable action) {
@@ -364,7 +466,7 @@ public final class MainActivity extends ComponentActivity {
         v.setTextColor(
                 new ColorStateList(
                         new int[][] {new int[] {-android.R.attr.state_enabled}, new int[0]},
-                        new int[] {0xff858991, TEXT}));
+                        new int[] {DISABLED, TEXT}));
         v.setBackground(focusBackground(BAR));
         v.setMinWidth(0);
         v.setMinimumWidth(0);
@@ -377,7 +479,7 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private void addButton(LinearLayout parent, Button v) {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, dp(42));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(WRAP_CONTENT, dp(42));
         lp.rightMargin = dp(8);
         parent.addView(v, lp);
     }
@@ -395,17 +497,14 @@ public final class MainActivity extends ComponentActivity {
     private void showLogin(String message) {
         if (signIn == null)
             signIn =
-                    new SignInScreen(
-                            this,
-                            accounts,
-                            java.util.UUID.randomUUID().toString(),
-                            store.address());
+                    new SignInScreen(this, accounts, UUID.randomUUID().toString(), store.address());
         if (getIntent().getBooleanExtra("addAccount", false)) signIn.serverPage(message, true);
         else signIn.sources(message, signingOut, false);
     }
 
     void signedIn(Jellyfin.Session session) {
         dismissDialogs();
+        releaseMediaSession();
         if (signIn != null) signIn.cancel();
         signIn = null;
         accounts.execute(() -> {
@@ -421,7 +520,8 @@ public final class MainActivity extends ComponentActivity {
                 if (destroyed) return;
                 if (!saved) {
                     if (session.direct()) checkedPlaylist().take(session);
-                    if (api == null) showLogin(getString(R.string.sign_in_not_saved));
+                    if (api == null || getIntent().getBooleanExtra("addAccount", false))
+                        showLogin(getString(R.string.sign_in_not_saved));
                     else toast(getString(R.string.sign_in_not_saved));
                     return;
                 }
@@ -459,8 +559,7 @@ public final class MainActivity extends ComponentActivity {
     }
 
     PlaylistSource.CheckedPlaylist checkedPlaylist() {
-        return new androidx.lifecycle.ViewModelProvider(this)
-                .get(PlaylistSource.CheckedPlaylist.class);
+        return new ViewModelProvider(this).get(PlaylistSource.CheckedPlaylist.class);
     }
 
     private void connected(Jellyfin.Session session) {
@@ -474,19 +573,109 @@ public final class MainActivity extends ComponentActivity {
         root.setBackgroundColor(BG);
         shell = vertical();
         shell.setPadding(dp(48), dp(27), dp(48), dp(27));
-        root.addView(shell, new FrameLayout.LayoutParams(-1, -1));
+        root.addView(shell, new FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT));
         buildHeader();
         LinearLayout body = new LinearLayout(this);
-        LinearLayout.LayoutParams content = new LinearLayout.LayoutParams(-1, 0, 1);
+        LinearLayout.LayoutParams content = new LinearLayout.LayoutParams(MATCH_PARENT, 0, 1);
         content.topMargin = dp(8);
         shell.addView(body, content);
         LinearLayout browser = buildChannelBrowser(body);
         buildVideoStage(body, browser);
+        setupMediaSession();
         showScreen(root);
         profileButton.requestFocusFromTouch();
         updateSelection();
         updatePlayback();
         loadCatalog();
+        ui.removeCallbacks(minute);
+        if (foreground) ui.postDelayed(minute, 30_000);
+    }
+
+    private void setupMediaSession() {
+        releaseMediaSession();
+        mediaSession = new MediaSessionCompat(this, "TippyTV");
+        mediaSession.setCallback(
+                new MediaSessionCompat.Callback() {
+                    @Override
+                    public void onPlay() {
+                        if (foreground && signIn == null && player != null && player.canPause())
+                            player.setPlaying(true);
+                    }
+
+                    @Override
+                    public void onPause() {
+                        if (foreground && signIn == null && player != null && player.canPause())
+                            player.setPlaying(false);
+                    }
+
+                    @Override
+                    public void onStop() {
+                        if (foreground && signIn == null && player != null) player.stopAll();
+                    }
+
+                    @Override
+                    public void onSkipToNext() {
+                        if (foreground
+                                && signIn == null
+                                && player != null
+                                && player.primary() != null) zapChannel(1);
+                    }
+
+                    @Override
+                    public void onSkipToPrevious() {
+                        if (foreground
+                                && signIn == null
+                                && player != null
+                                && player.primary() != null) zapChannel(-1);
+                    }
+                });
+    }
+
+    private void releaseMediaSession() {
+        if (mediaSession != null) {
+            mediaSession.setActive(false);
+            mediaSession.release();
+            mediaSession = null;
+        }
+    }
+
+    private void updateMediaSession(Channels.Channel main, Playback.Status status) {
+        if (mediaSession == null) return;
+        if (main == null) {
+            mediaSession.setActive(false);
+            mediaSession.setPlaybackState(
+                    new PlaybackStateCompat.Builder()
+                            .setState(PlaybackStateCompat.STATE_NONE, 0, 0f)
+                            .build());
+            return;
+        }
+        int state =
+                status == Playback.Status.PAUSED
+                        ? PlaybackStateCompat.STATE_PAUSED
+                        : status.live()
+                                ? PlaybackStateCompat.STATE_PLAYING
+                                : status.failed()
+                                        ? PlaybackStateCompat.STATE_ERROR
+                                        : PlaybackStateCompat.STATE_BUFFERING;
+        long actions =
+                PlaybackStateCompat.ACTION_PLAY
+                        | PlaybackStateCompat.ACTION_PAUSE
+                        | PlaybackStateCompat.ACTION_PLAY_PAUSE
+                        | PlaybackStateCompat.ACTION_STOP
+                        | PlaybackStateCompat.ACTION_SKIP_TO_NEXT
+                        | PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS;
+        mediaSession.setPlaybackState(
+                new PlaybackStateCompat.Builder()
+                        .setActions(actions)
+                        .setState(state, PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN, 1f)
+                        .build());
+        String program = currentProgramTitle(main.id());
+        mediaSession.setMetadata(
+                new MediaMetadataCompat.Builder()
+                        .putString(MediaMetadataCompat.METADATA_KEY_TITLE, main.label())
+                        .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_SUBTITLE, program)
+                        .build());
+        mediaSession.setActive(true);
     }
 
     private void buildHeader() {
@@ -496,7 +685,7 @@ public final class MainActivity extends ComponentActivity {
         brand.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         brand.setSingleLine();
         brand.setEllipsize(TextUtils.TruncateAt.END);
-        header.addView(brand, new LinearLayout.LayoutParams(0, -2, 1));
+        header.addView(brand, new LinearLayout.LayoutParams(0, WRAP_CONTENT, 1));
         queryButton = button(R.string.search, this::searchDialog);
         addButton(header, queryButton);
         filterButton =
@@ -516,21 +705,21 @@ public final class MainActivity extends ComponentActivity {
         addButton(header, guideButton);
         profileButton = button(R.string.server, this::serverDialog);
         addButton(header, profileButton);
-        shell.addView(scrollBar(header), new LinearLayout.LayoutParams(-1, dp(50)));
+        shell.addView(scrollBar(header), new LinearLayout.LayoutParams(MATCH_PARENT, dp(50)));
     }
 
     private LinearLayout buildChannelBrowser(LinearLayout body) {
         LinearLayout browser = vertical();
         browser.setBackground(box(PANEL, EDGE, 12));
         browser.setPadding(dp(2), dp(2), dp(2), dp(2));
-        body.addView(browser, new LinearLayout.LayoutParams(0, -1, .42f));
+        body.addView(browser, new LinearLayout.LayoutParams(0, MATCH_PARENT, .42f));
         count = text("", 15, DIM);
         count.setSingleLine();
         count.setEllipsize(TextUtils.TruncateAt.END);
         count.setPadding(dp(12), dp(8), dp(4), dp(8));
         browser.addView(count);
         FrameLayout listArea = new FrameLayout(this);
-        browser.addView(listArea, new LinearLayout.LayoutParams(-1, 0, 1));
+        browser.addView(listArea, new LinearLayout.LayoutParams(MATCH_PARENT, 0, 1));
         list =
                 new RecyclerView(this) {
                     @Override
@@ -577,13 +766,13 @@ public final class MainActivity extends ComponentActivity {
         list.setLayoutManager(rows);
         adapter = new ChannelAdapter();
         list.setAdapter(adapter);
-        listArea.addView(list, new FrameLayout.LayoutParams(-1, -1));
+        listArea.addView(list, new FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT));
         emptyState = vertical();
         emptyState.setGravity(Gravity.CENTER);
         emptyState.setPadding(dp(20), dp(12), dp(20), dp(12));
         empty = text("", 17, DIM);
         empty.setGravity(Gravity.CENTER);
-        emptyState.addView(empty, new LinearLayout.LayoutParams(-1, -2));
+        emptyState.addView(empty, new LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT));
         emptyAction =
                 button(
                         R.string.clear_search,
@@ -593,10 +782,10 @@ public final class MainActivity extends ComponentActivity {
                             else chooseCategory("");
                         });
         emptyAction.setId(View.generateViewId());
-        LinearLayout.LayoutParams recovery = new LinearLayout.LayoutParams(-2, dp(44));
+        LinearLayout.LayoutParams recovery = new LinearLayout.LayoutParams(WRAP_CONTENT, dp(44));
         recovery.topMargin = dp(18);
         emptyState.addView(emptyAction, recovery);
-        listArea.addView(emptyState, new FrameLayout.LayoutParams(-1, -1));
+        listArea.addView(emptyState, new FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT));
         pager = new LinearLayout(this);
         pager.setPadding(dp(8), dp(3), dp(4), dp(5));
         addJumpControls(
@@ -606,12 +795,12 @@ public final class MainActivity extends ComponentActivity {
                 this::page,
                 this::jumpDialog,
                 this::returnToSelectedChannel);
-        TextView channelHelp = text(getString(R.string.channel_actions_hint), 14, DIM);
+        TextView channelHelp = text(getString(R.string.channel_actions_hint), 15, DIM);
         channelHelp.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
         channelHelp.setSingleLine();
         channelHelp.setEllipsize(TextUtils.TruncateAt.END);
         channelHelp.setPadding(0, 0, dp(8), 0);
-        pager.addView(channelHelp, new LinearLayout.LayoutParams(0, -1, 1));
+        pager.addView(channelHelp, new LinearLayout.LayoutParams(0, MATCH_PARENT, 1));
         browser.addView(pager);
         list.addOnScrollListener(
                 new RecyclerView.OnScrollListener() {
@@ -625,7 +814,7 @@ public final class MainActivity extends ComponentActivity {
 
     private void buildVideoStage(LinearLayout body, LinearLayout browser) {
         LinearLayout stage = vertical();
-        LinearLayout.LayoutParams stageSize = new LinearLayout.LayoutParams(0, -1, .58f);
+        LinearLayout.LayoutParams stageSize = new LinearLayout.LayoutParams(0, MATCH_PARENT, .58f);
         stageSize.leftMargin = dp(12);
         body.addView(stage, stageSize);
         video =
@@ -635,7 +824,7 @@ public final class MainActivity extends ComponentActivity {
                         return handleWatchKey(event) || super.dispatchKeyEvent(event);
                     }
                 };
-        video.setBackground(box(0xff171719, 0, 12));
+        video.setBackground(box(VIDEO_BG, 0, 12));
         video.setOnClickListener(view -> {
             if (fullscreen) showWatchControls();
             else if (player.primary() != null || selected != null) {
@@ -655,39 +844,44 @@ public final class MainActivity extends ComponentActivity {
             return true;
         });
         previewSlot = new View(this);
-        stage.addView(previewSlot, new LinearLayout.LayoutParams(-1, 0, 1));
+        stage.addView(previewSlot, new LinearLayout.LayoutParams(MATCH_PARENT, 0, 1));
         root.addView(video, new FrameLayout.LayoutParams(0, 0));
         root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> layoutVideo());
         previewSlot.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> layoutVideo());
         // Swapping pictures changes their order within this layer, below the caption and controls.
         FrameLayout pictures = new FrameLayout(this);
-        video.addView(pictures, new FrameLayout.LayoutParams(-1, -1));
+        video.addView(pictures, new FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT));
         MpvView mainSurface = new MpvView(this);
         mainPicture = new FrameLayout(this);
-        pictures.addView(mainPicture, new FrameLayout.LayoutParams(-1, -1));
-        mainPicture.addView(mainSurface, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+        pictures.addView(mainPicture, new FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT));
+        mainPicture.addView(
+                mainSurface,
+                new FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER));
         mainMessage = text("", 18, TEXT);
         mainMessage.setGravity(Gravity.CENTER);
         mainMessage.setPadding(dp(22), dp(12), dp(22), dp(12));
-        mainPicture.addView(mainMessage, new FrameLayout.LayoutParams(-1, -1));
-        previewLabel = text("", 14, TEXT);
+        mainPicture.addView(mainMessage, new FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT));
+        previewLabel = text("", 15, TEXT);
         previewLabel.setSingleLine();
         previewLabel.setEllipsize(TextUtils.TruncateAt.END);
-        previewLabel.setBackground(box(0xcc171719, 0, 5));
+        previewLabel.setBackground(box(withAlpha(VIDEO_BG, 0xcc), 0, 5));
         previewLabel.setPadding(dp(10), dp(6), dp(10), dp(6));
         FrameLayout.LayoutParams previewCaption =
-                new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
+                new FrameLayout.LayoutParams(
+                        WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP | Gravity.START);
         previewCaption.setMargins(dp(12), dp(12), dp(12), 0);
         video.addView(previewLabel, previewCaption);
         inset = new FrameLayout(this);
-        inset.setBackground(box(0xff171719, ACCENT, 0));
+        inset.setBackground(box(VIDEO_BG, ACCENT, 0));
         inset.setContentDescription(getString(R.string.muted_inset));
         inset.setPadding(dp(2), dp(2), dp(2), dp(2));
         MpvView insetSurface = new MpvView(this);
-        inset.addView(insetSurface, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+        inset.addView(
+                insetSurface,
+                new FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER));
         insetMessage = text("", 14, TEXT);
         insetMessage.setGravity(Gravity.CENTER);
-        inset.addView(insetMessage, new FrameLayout.LayoutParams(-1, -1));
+        inset.addView(insetMessage, new FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT));
         pictures.addView(inset, new FrameLayout.LayoutParams(0, 0, Gravity.BOTTOM | Gravity.END));
         video.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> layoutInset());
 
@@ -700,19 +894,19 @@ public final class MainActivity extends ComponentActivity {
         programText = text("", 15, DIM);
         programText.setMaxLines(2);
         programText.setEllipsize(TextUtils.TruncateAt.END);
-        stage.addView(programText, new LinearLayout.LayoutParams(-1, dp(43)));
+        stage.addView(programText, new LinearLayout.LayoutParams(MATCH_PARENT, dp(43)));
         shell.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
             if (r - l == or - ol) return;
             boolean compact = r - l < dp(700);
             body.setOrientation(compact ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
             browser.setLayoutParams(
                     compact
-                            ? new LinearLayout.LayoutParams(-1, 0, .58f)
-                            : new LinearLayout.LayoutParams(0, -1, .42f));
+                            ? new LinearLayout.LayoutParams(MATCH_PARENT, 0, .58f)
+                            : new LinearLayout.LayoutParams(0, MATCH_PARENT, .42f));
             LinearLayout.LayoutParams size =
                     compact
-                            ? new LinearLayout.LayoutParams(-1, 0, .42f)
-                            : new LinearLayout.LayoutParams(0, -1, .58f);
+                            ? new LinearLayout.LayoutParams(MATCH_PARENT, 0, .42f)
+                            : new LinearLayout.LayoutParams(0, MATCH_PARENT, .58f);
             if (compact) size.topMargin = dp(8);
             else size.leftMargin = dp(12);
             stage.setLayoutParams(size);
@@ -724,36 +918,65 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private void buildWatchControls() {
-        LinearLayout watchBar = new LinearLayout(this);
-        watchBar.setGravity(Gravity.CENTER_VERTICAL);
-        watchBar.setBackgroundColor(0xdf282a36);
-        watchBar.setPadding(dp(48), 0, dp(40), dp(27));
+        LinearLayout watchBar = vertical();
+        watchBar.setBackgroundColor(withAlpha(BG, 0xdf));
+        watchBar.setPadding(dp(48), dp(12), dp(48), dp(22));
+        LinearLayout header = new LinearLayout(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
         watchTitle = text("", 16, TEXT);
+        watchTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         watchTitle.setSingleLine();
         watchTitle.setEllipsize(TextUtils.TruncateAt.END);
-        watchBar.addView(watchTitle, new LinearLayout.LayoutParams(0, -2, 1));
-        watchStatus = text("", 14, DIM);
-        watchStatus.setMaxLines(2);
+        header.addView(watchTitle, new LinearLayout.LayoutParams(0, WRAP_CONTENT, 1));
+        watchStatus = text("", 15, DIM);
+        watchStatus.setSingleLine();
         watchStatus.setEllipsize(TextUtils.TruncateAt.END);
-        watchStatus.setMaxWidth(dp(155));
-        watchStatus.setPadding(dp(8), 0, dp(12), 0);
-        watchBar.addView(watchStatus);
+        watchStatus.setMaxWidth(dp(380));
+        watchStatus.setPadding(dp(16), 0, 0, 0);
+        header.addView(watchStatus);
+        watchBar.addView(header, new LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT));
+        LinearLayout actions = new LinearLayout(this);
+        actions.setGravity(Gravity.CENTER_VERTICAL);
         returnToChannels = button(R.string.channels, () -> setFullscreen(false));
-        addButton(watchBar, returnToChannels);
+        addButton(actions, returnToChannels);
         watchPause =
                 button(
                         R.string.pause,
                         () -> player.setPlaying(player.primaryStatus() == Playback.Status.PAUSED));
-        addButton(watchBar, watchPause);
-        watchRetry = button(R.string.retry, () -> player.tune(api, player.primary(), false));
-        addButton(watchBar, watchRetry);
+        addButton(actions, watchPause);
+        watchRetry = button(R.string.retry, () -> player.retry(false));
+        addButton(actions, watchRetry);
         watchSwap = button(R.string.swap, () -> player.swap());
-        addButton(watchBar, watchSwap);
+        addButton(actions, watchSwap);
         watchClose = button(R.string.close_inset, () -> player.stopInset());
-        addButton(watchBar, watchClose);
+        addButton(actions, watchClose);
+        watchRetryInset = button(R.string.retry_inset, () -> player.retry(true));
+        addButton(actions, watchRetryInset);
+        watchCompatible =
+                button(
+                        R.string.compatible_short,
+                        () -> {
+                            Channels.Channel current = availableChannel(player.primary());
+                            if (current != null) player.tuneCompatible(api, current);
+                        });
+        addButton(actions, watchCompatible);
+        watchGuide =
+                button(
+                        R.string.guide,
+                        () -> {
+                            if (player.primary() != null) scheduleDialog(player.primary());
+                        });
+        addButton(actions, watchGuide);
+        LinearLayout.LayoutParams actionRow =
+                new LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT);
+        actionRow.topMargin = dp(10);
+        watchBar.addView(scrollBar(actions), actionRow);
         FrameLayout.LayoutParams bottom =
-                new FrameLayout.LayoutParams(-1, dp(WATCH_BAR_HEIGHT), Gravity.BOTTOM);
-        watchOverlay = scrollBar(watchBar);
+                new FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM);
+        watchOverlay = watchBar;
+        watchOverlay.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            if (b - t != ob - ot) layoutInset();
+        });
         video.addView(watchOverlay, bottom);
         watchOverlay.setVisibility(View.GONE);
     }
@@ -778,8 +1001,10 @@ public final class MainActivity extends ComponentActivity {
                     replace = true;
                 }
             }
-            var accumulated = new LinkedHashMap<String, Channels.Channel>();
-            int cursor = 0, pages = 0, expectedTotal = -1;
+            Map<String, Channels.Channel> accumulated = new LinkedHashMap<>();
+            int cursor = 0;
+            int pages = 0;
+            int expectedTotal = -1;
             try {
                 while (catalogGeneration == generation) {
                     TvSource.Page page = server.channels(cursor);
@@ -792,19 +1017,18 @@ public final class MainActivity extends ComponentActivity {
                     } else {
                         if (page.total() >= 0) {
                             if (expectedTotal >= 0 && page.total() != expectedTotal)
-                                throw new java.io.IOException(
+                                throw new IOException(
                                         "Jellyfin changed the lineup while it was loading.");
                             expectedTotal = page.total();
                         }
                         for (Channels.Channel c : page.channels()) {
                             if (accumulated.putIfAbsent(c.id(), c) != null)
-                                throw new java.io.IOException("Jellyfin repeated a channel.");
+                                throw new IOException("Jellyfin repeated a channel.");
                         }
                         if (expectedTotal >= 0
                                 && (accumulated.size() > expectedTotal
                                         || (done && accumulated.size() != expectedTotal)))
-                            throw new java.io.IOException(
-                                    "Jellyfin returned an incomplete channel list.");
+                            throw new IOException("Jellyfin returned an incomplete channel list.");
                         if (!done && (replace || pages++ % 3 != 0)) continue;
                         snapshot = List.copyOf(accumulated.values());
                     }
@@ -860,13 +1084,12 @@ public final class MainActivity extends ComponentActivity {
             boolean done,
             String error) {
         List<Channels.Channel> filtered =
-                snapshot.stream()
-                        .filter(c -> !c.adult())
-                        .collect(java.util.stream.Collectors.toList());
+                snapshot.stream().filter(c -> !c.adult()).collect(Collectors.toList());
+        List<Channels.Channel> safe = filtered.size() == snapshot.size() ? snapshot : filtered;
         ui.post(() -> {
             if (destroyed || api != server || catalogGeneration != generation) return;
             fullLineup = snapshot;
-            filteredLineup = filtered;
+            filteredLineup = safe;
             catalogBusy = !done;
             loadProblem = error;
             if (done && (error == null || snapshot.isEmpty())) {
@@ -891,10 +1114,14 @@ public final class MainActivity extends ComponentActivity {
         if (fullscreen && player.primary() == null && foreground) setFullscreen(false);
         resumeMain = currentChannel(resumeMain);
         resumeInset = currentChannel(resumeInset);
+        if (resumeMain == null) resumeMainFallback = false;
+        if (resumeInset == null) resumeInsetFallback = false;
         if (resumeMain == null && resumeInset != null) {
             resumeMain = resumeInset;
             resumeMainPaused = resumeInsetPaused;
+            resumeMainFallback = resumeInsetFallback;
             resumeInset = null;
+            resumeInsetFallback = false;
         }
     }
 
@@ -934,7 +1161,10 @@ public final class MainActivity extends ComponentActivity {
         Map<String, Integer> known = indexedLineup == channels ? categories : null;
         String requestedCategory = category;
         queryButton.setText(term.isBlank() ? R.string.search : R.string.search_active);
+        setToolbarActive(queryButton, !term.isBlank(), 0);
         filterButton.setText(starred ? R.string.all_channels : R.string.favorites);
+        setToolbarActive(filterButton, starred, 1);
+        setToolbarActive(categoryButton, !starred && !requestedCategory.isEmpty(), 2);
         search.execute(() -> {
             if (generation != visibleGeneration) return;
             Map<String, Integer> options =
@@ -948,6 +1178,7 @@ public final class MainActivity extends ComponentActivity {
                 indexedLineup = channels;
                 categories = options;
                 category = active;
+                setToolbarActive(categoryButton, !starred && !active.isEmpty(), 2);
                 View focus = list.getFocusedChild();
                 int focusPosition =
                         focus == null
@@ -1018,9 +1249,12 @@ public final class MainActivity extends ComponentActivity {
                 canRetry
                         ? R.string.retry
                         : !query.isBlank() ? R.string.clear_search : R.string.all_channels);
-        queryButton.setNextFocusDownId(canRecover ? emptyAction.getId() : list.getId());
-        categoryButton.setNextFocusDownId(canRecover ? emptyAction.getId() : list.getId());
-        filterButton.setNextFocusDownId(canRecover ? emptyAction.getId() : list.getId());
+        int downTarget = canRecover ? emptyAction.getId() : list.getId();
+        queryButton.setNextFocusDownId(downTarget);
+        categoryButton.setNextFocusDownId(downTarget);
+        filterButton.setNextFocusDownId(downTarget);
+        guideButton.setNextFocusDownId(downTarget);
+        profileButton.setNextFocusDownId(downTarget);
         empty.setText(
                 canRetry
                         ? loadProblem
@@ -1100,23 +1334,61 @@ public final class MainActivity extends ComponentActivity {
             labels.add(
                     getString(R.string.category_count, name, String.valueOf(categories.get(name))));
         TvDialog dialog = new TvDialog(this, getString(R.string.categories));
-        ListView choices = new ListView(this);
-        choices.setAdapter(
-                new ArrayAdapter<>(this, android.R.layout.simple_list_item_single_choice, labels));
-        choices.setChoiceMode(ListView.CHOICE_MODE_SINGLE);
         int current = favoritesOnly ? 0 : names.indexOf(category) + 1;
+        int[] selectedPos = {current};
+        GradientDrawable activeRowBg = box(ACTIVE, 0, 5);
+        Typeface mediumTypeface = Typeface.create("sans-serif-medium", Typeface.NORMAL);
+        Typeface normalTypeface = Typeface.create("sans", Typeface.NORMAL);
+        ListView choices = new ListView(this);
+        choices.setBackground(box(BG, 0, 8));
+        choices.setPadding(dp(4), dp(4), dp(4), dp(4));
+        choices.setDivider(null);
+        choices.setDividerHeight(dp(4));
+        choices.setSelector(box(withAlpha(ACCENT, 0x38), ACCENT, 5, 3));
+        choices.setDrawSelectorOnTop(true);
+        choices.setAdapter(
+                new ArrayAdapter<>(this, 0, labels) {
+                    @Override
+                    public View getView(int position, View convertView, ViewGroup parent) {
+                        TextView item =
+                                convertView instanceof TextView view ? view : text("", 16, TEXT);
+                        item.setText(labels.get(position));
+                        item.setSingleLine();
+                        item.setEllipsize(TextUtils.TruncateAt.END);
+                        item.setGravity(Gravity.CENTER_VERTICAL);
+                        item.setMinHeight(dp(46));
+                        item.setPadding(dp(14), dp(8), dp(14), dp(8));
+                        boolean active = position == current;
+                        item.setTextColor(TEXT);
+                        item.setTypeface(active ? mediumTypeface : normalTypeface);
+                        item.setBackground(active ? activeRowBg : null);
+                        return item;
+                    }
+                });
+        choices.setChoiceMode(ListView.CHOICE_MODE_SINGLE);
         choices.setItemChecked(current, true);
         choices.setSelection(current);
+        choices.setOnItemSelectedListener(
+                new AdapterView.OnItemSelectedListener() {
+                    @Override
+                    public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
+                        selectedPos[0] = pos;
+                    }
+
+                    @Override
+                    public void onNothingSelected(AdapterView<?> parent) {}
+                });
         choices.setOnItemClickListener((parent, view, position, id) -> {
             dialog.onDismiss(() -> chooseCategory(position == 0 ? "" : names.get(position - 1)));
             dialog.dismiss();
         });
         dialog.add(choices, 12);
-        choices.getLayoutParams().height = dp(Math.min(240, labels.size() * 52));
+        choices.getLayoutParams().height = dp(Math.min(250, labels.size() * 50));
         if (names.size() > 50) {
             LinearLayout bar = new LinearLayout(this);
             IntConsumer goTo =
                     position -> {
+                        selectedPos[0] = position;
                         choices.requestFocusFromTouch();
                         choices.setSelection(position);
                     };
@@ -1124,12 +1396,13 @@ public final class MainActivity extends ComponentActivity {
                     bar,
                     R.string.skip_categories_backward,
                     R.string.skip_categories_forward,
-                    delta ->
-                            choices.setSelection(
-                                    Channels.jumpPage(
-                                            choices.getSelectedItemPosition(),
-                                            labels.size(),
-                                            delta)),
+                    delta -> {
+                        int cur = choices.getSelectedItemPosition();
+                        int base = cur >= 0 ? cur : selectedPos[0];
+                        int target = Channels.jumpPage(base, labels.size(), delta);
+                        selectedPos[0] = target;
+                        choices.setSelection(target);
+                    },
                     () -> {
                         Map<String, Integer> targets = Channels.categoryJumpTargets(names);
                         TvDialog index = new TvDialog(this, getString(R.string.jump_to_category));
@@ -1141,7 +1414,10 @@ public final class MainActivity extends ComponentActivity {
                                 targets.keySet(),
                                 letter -> goTo.accept(targets.get(letter) + 1));
                     },
-                    choices::requestFocus);
+                    () -> {
+                        choices.requestFocus();
+                        choices.setSelection(selectedPos[0]);
+                    });
             choices.setOnKeyListener((v, key, event) ->
                     event.getAction() == KeyEvent.ACTION_DOWN
                             && key == KeyEvent.KEYCODE_DPAD_LEFT
@@ -1198,11 +1474,15 @@ public final class MainActivity extends ComponentActivity {
         dialog.add(edges, 14);
         int column = 0;
         int columns = root.getWidth() >= dp(620) ? 6 : 4;
+        LinearLayout grid = vertical();
         LinearLayout letters = null;
         for (String letter : keys) {
             if (column++ % columns == 0) {
                 letters = new LinearLayout(this);
-                dialog.add(letters, 7);
+                LinearLayout.LayoutParams rowSize =
+                        new LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT);
+                rowSize.topMargin = dp(7);
+                grid.addView(letters, rowSize);
             }
             Button choice = dialog.action(letter, () -> select.accept(letter));
             choice.setContentDescription(getString(R.string.jump_to_letter, letter));
@@ -1210,11 +1490,13 @@ public final class MainActivity extends ComponentActivity {
             cell.rightMargin = dp(8);
             letters.addView(choice, cell);
         }
-        while (column++ % columns != 0) {
+        while (letters != null && column++ % columns != 0) {
             LinearLayout.LayoutParams cell = new LinearLayout.LayoutParams(0, dp(44), 1);
             cell.rightMargin = dp(8);
             letters.addView(new View(this), cell);
         }
+        if (columns == 4 && keys.size() > 16) dialog.scroll(grid, 220);
+        else dialog.add(grid, 4);
         dialog.show(first);
     }
 
@@ -1323,6 +1605,8 @@ public final class MainActivity extends ComponentActivity {
                                 () -> tune(channel, true)),
                         8);
             }
+            if (inInset)
+                dialog.add(dialog.action(R.string.close_inset, () -> player.stopInset()), 8);
         }
         dialog.add(dialog.action(R.string.guide, () -> scheduleDialog(channel)), 8);
         boolean starred = favorites.contains(channel.id());
@@ -1376,11 +1660,11 @@ public final class MainActivity extends ComponentActivity {
         if (foreground && (loading(status) || loading(smallStatus)))
             ui.postDelayed(loadingRefresh, LOADING_REFRESH_MS);
         mainMessage.setGravity(main == null ? Gravity.CENTER : Gravity.TOP | Gravity.START);
-        mainMessage.setBackgroundColor(main == null ? 0x00000000 : 0xaa171719);
+        mainMessage.setBackgroundColor(main == null ? 0x00000000 : withAlpha(VIDEO_BG, 0xaa));
         mainMessage.setVisibility(
                 status.live() || status == Playback.Status.PAUSED ? View.GONE : View.VISIBLE);
         inset.setVisibility(small == null ? View.GONE : View.VISIBLE);
-        insetMessage.setBackgroundColor(0xaa171719);
+        insetMessage.setBackgroundColor(withAlpha(VIDEO_BG, 0xaa));
         insetMessage.setVisibility(smallStatus.live() ? View.GONE : View.VISIBLE);
         watchTitle.setText(
                 main == null
@@ -1388,15 +1672,7 @@ public final class MainActivity extends ComponentActivity {
                         : small == null
                                 ? main.label()
                                 : getString(R.string.watch_title, main.label(), small.label()));
-        watchStatus.setText(
-                main == null
-                        ? ""
-                        : getString(
-                                status.failed()
-                                        ? R.string.unavailable
-                                        : status == Playback.Status.LIVE_COMPATIBLE
-                                                ? R.string.live_compatible_short
-                                                : status.label));
+        updateWatchStatus(main, status);
         if (!status.failed() && watchRetry.hasFocus()) returnToChannels.requestFocus();
         watchRetry.setVisibility(status.failed() ? View.VISIBLE : View.GONE);
         if (!player.canPause() && watchPause.hasFocus()) returnToChannels.requestFocus();
@@ -1407,7 +1683,24 @@ public final class MainActivity extends ComponentActivity {
             returnToChannels.requestFocus();
         watchSwap.setVisibility(small == null ? View.GONE : View.VISIBLE);
         watchClose.setVisibility(small == null ? View.GONE : View.VISIBLE);
+        boolean canRetryInset = small != null && smallStatus.failed();
+        if (!canRetryInset && watchRetryInset.hasFocus()) returnToChannels.requestFocus();
+        watchRetryInset.setVisibility(canRetryInset ? View.VISIBLE : View.GONE);
+        boolean canCompatible =
+                main != null && !profile.direct() && status.failed() && !player.primaryFallback();
+        if (!canCompatible && watchCompatible.hasFocus()) returnToChannels.requestFocus();
+        watchCompatible.setVisibility(canCompatible ? View.VISIBLE : View.GONE);
+        if (main == null && watchGuide.hasFocus()) returnToChannels.requestFocus();
+        watchGuide.setVisibility(main == null ? View.GONE : View.VISIBLE);
+        String nextPrimary = main == null ? "" : main.id();
+        String nextSecondary = small == null ? "" : small.id();
+        if (!nextPrimary.equals(playingPrimaryId) || !nextSecondary.equals(playingSecondaryId)) {
+            playingPrimaryId = nextPrimary;
+            playingSecondaryId = nextSecondary;
+            refreshGuideRows();
+        }
         root.setKeepScreenOn(foreground && player.hasVideo());
+        updateMediaSession(main, status);
         updateSelection();
         if (fullscreen) {
             if (status.failed() || smallStatus.failed() || status == Playback.Status.PAUSED)
@@ -1422,8 +1715,38 @@ public final class MainActivity extends ComponentActivity {
             ui.postDelayed(hideWatchControls, 5_000);
     }
 
+    private void updateWatchStatus(Channels.Channel main, Playback.Status status) {
+        String statusText =
+                main == null
+                        ? ""
+                        : getString(
+                                status.failed()
+                                        ? R.string.unavailable
+                                        : status == Playback.Status.LIVE_COMPATIBLE
+                                                ? R.string.live_compatible_short
+                                                : status.label);
+        if (main != null && status.live()) {
+            String program = currentProgramTitle(main.id());
+            if (!program.isEmpty()) statusText = statusText + " · " + program;
+        }
+        watchStatus.setText(statusText);
+    }
+
+    private void setToolbarActive(Button button, boolean active, int slot) {
+        boolean previous =
+                slot == 0
+                        ? queryButtonActive
+                        : slot == 1 ? filterButtonActive : categoryButtonActive;
+        if (previous == active) return;
+        if (slot == 0) queryButtonActive = active;
+        else if (slot == 1) filterButtonActive = active;
+        else categoryButtonActive = active;
+        button.setBackground(focusBackground(active ? ACTIVE : BAR));
+    }
+
     private void showWatchControls() {
         if (!fullscreen) return;
+        if (player != null) updateWatchStatus(player.primary(), player.primaryStatus());
         boolean hidden = watchOverlay.getVisibility() != View.VISIBLE;
         watchOverlay.setVisibility(View.VISIBLE);
         layoutInset();
@@ -1441,7 +1764,7 @@ public final class MainActivity extends ComponentActivity {
         mainPicture.setPadding(0, 0, 0, 0);
         mainPicture.setBackground(null);
         mainPicture.setContentDescription(null);
-        mainPicture.setLayoutParams(new FrameLayout.LayoutParams(-1, -1));
+        mainPicture.setLayoutParams(new FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT));
         mainMessage.setTextSize(18);
         mainMessage.setPadding(
                 dp(fullscreen ? 48 : 22),
@@ -1449,7 +1772,7 @@ public final class MainActivity extends ComponentActivity {
                 dp(fullscreen ? 48 : 22),
                 dp(fullscreen ? 27 : 12));
         inset.setPadding(dp(2), dp(2), dp(2), dp(2));
-        inset.setBackground(box(0xff171719, ACCENT, 0));
+        inset.setBackground(box(VIDEO_BG, ACCENT, 0));
         inset.setContentDescription(getString(R.string.muted_inset));
         inset.setLayoutParams(new FrameLayout.LayoutParams(0, 0, Gravity.BOTTOM | Gravity.END));
         insetMessage.setTextSize(14);
@@ -1463,10 +1786,12 @@ public final class MainActivity extends ComponentActivity {
         int width = Math.round(video.getWidth() / (float) Math.sqrt(8));
         int height = Math.round(video.getHeight() / (float) Math.sqrt(8));
         int margin = dp(12);
+        int barHeight =
+                watchOverlay.getHeight() > 0 ? watchOverlay.getHeight() : dp(WATCH_BAR_HEIGHT);
         int bottom =
                 margin
                         + (fullscreen && watchOverlay.getVisibility() == View.VISIBLE
-                                ? dp(WATCH_BAR_HEIGHT)
+                                ? barHeight
                                 : 0);
         if (size.width == width
                 && size.height == height
@@ -1521,6 +1846,7 @@ public final class MainActivity extends ComponentActivity {
                 dp(fullscreen ? 48 : 22),
                 dp(fullscreen ? 27 : 12));
         updatePlayback();
+        if (!enabled) refreshGuideRows();
         scheduleGuide();
     }
 
@@ -1530,7 +1856,7 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private void visibleGuide() {
-        if (api == null || fullscreen || guideBusy || !foreground) return;
+        if (api == null || signIn != null || fullscreen || guideBusy || !foreground) return;
         long elapsed = SystemClock.elapsedRealtime();
         long window = GuideCache.window(System.currentTimeMillis());
         if (window != guideWindow) {
@@ -1594,6 +1920,14 @@ public final class MainActivity extends ComponentActivity {
         updateSelection();
     }
 
+    private String currentProgramTitle(String id) {
+        long time = System.currentTimeMillis(), elapsed = SystemClock.elapsedRealtime();
+        List<Channels.Program> schedule = epg.get(GuideCache.window(time), id, elapsed);
+        if (schedule == null) return "";
+        Channels.Program current = Channels.now(schedule, time);
+        return current == null ? "" : current.title();
+    }
+
     private String guideLine(String id, boolean details) {
         long time = System.currentTimeMillis(), elapsed = SystemClock.elapsedRealtime();
         long window = GuideCache.window(time);
@@ -1632,7 +1966,7 @@ public final class MainActivity extends ComponentActivity {
         TextView caption = text("", 16, ACCENT);
         dialog.add(caption, 8);
         LinearLayout entries = vertical();
-        android.widget.ScrollView schedule = dialog.scroll(entries, 160);
+        ScrollView schedule = dialog.scroll(entries, 160);
         LinearLayout actions = new LinearLayout(this);
         Button earlier = button(R.string.earlier, null);
         Button later = button(R.string.later, null);
@@ -1643,7 +1977,13 @@ public final class MainActivity extends ComponentActivity {
         addButton(actions, now);
         addButton(actions, later);
         addButton(actions, close);
-        dialog.add(actions, 14);
+        boolean alreadyPlaying =
+                player != null
+                        && player.primary() != null
+                        && player.primary().id().equals(channel.id());
+        if (!alreadyPlaying)
+            addButton(actions, dialog.action(R.string.watch_channel, () -> tune(channel, false)));
+        dialog.add(scrollBar(actions), 14);
         Future<?>[] request = {null};
         Runnable fetch =
                 new Runnable() {
@@ -1675,7 +2015,8 @@ public final class MainActivity extends ComponentActivity {
                                         } else if (programs == null) {
                                             scheduleMessage(entries, R.string.guide_load_failed);
                                             LinearLayout.LayoutParams size =
-                                                    new LinearLayout.LayoutParams(-2, dp(44));
+                                                    new LinearLayout.LayoutParams(
+                                                            WRAP_CONTENT, dp(44));
                                             size.topMargin = dp(12);
                                             entries.addView(retry, size);
                                         } else {
@@ -1774,12 +2115,25 @@ public final class MainActivity extends ComponentActivity {
             row.setPadding(0, dp(5), 0, dp(5));
             boolean live = program.onAir(now);
             TextView time = text(clock.format(new Date(program.start())), 15, live ? ACCENT : DIM);
-            row.addView(time, new LinearLayout.LayoutParams(dp(98), -2));
+            row.addView(time, new LinearLayout.LayoutParams(dp(98), WRAP_CONTENT));
+            LinearLayout info = vertical();
             TextView title = text(program.title(), 17, TEXT);
             title.setMaxLines(2);
             title.setEllipsize(TextUtils.TruncateAt.END);
-            row.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-            if (live) row.addView(text(getString(R.string.now), 14, ACCENT));
+            info.addView(title);
+            if (!program.description().isEmpty()) {
+                TextView summary = text(program.description(), 14, DIM);
+                summary.setMaxLines(2);
+                summary.setEllipsize(TextUtils.TruncateAt.END);
+                summary.setPadding(0, dp(2), 0, 0);
+                info.addView(summary);
+            }
+            row.addView(info, new LinearLayout.LayoutParams(0, WRAP_CONTENT, 1));
+            if (live) {
+                TextView badge = text(getString(R.string.now), 14, ACCENT);
+                badge.setPadding(dp(8), 0, 0, 0);
+                row.addView(badge);
+            }
             entries.addView(row);
         }
     }
@@ -1793,7 +2147,7 @@ public final class MainActivity extends ComponentActivity {
         phone.show();
     }
 
-    void phoneSubmitted(org.json.JSONObject form) {
+    void phoneSubmitted(JSONObject form) {
         String method = form.optString("method");
         if (method.equals("cancel")) return;
         if (method.equals("expired")) {
@@ -1804,13 +2158,17 @@ public final class MainActivity extends ComponentActivity {
             new PlaylistSetup(this, accounts, method.equals("xtream")).fromPhone(form);
         } else {
             if (api != null) {
+                ++catalogGeneration;
+                ++visibleGeneration;
+                ui.removeCallbacks(loadingRefresh);
+                ui.removeCallbacks(minute);
+                ui.removeCallbacks(guideRefresh);
+                ui.removeCallbacks(hideWatchControls);
                 if (player != null) player.stopAll();
                 getIntent().putExtra("addAccount", true);
             }
             if (signIn == null)
-                signIn =
-                        new SignInScreen(
-                                this, accounts, java.util.UUID.randomUUID().toString(), "");
+                signIn = new SignInScreen(this, accounts, UUID.randomUUID().toString(), "");
             signIn.fromPhone(form);
         }
     }
@@ -1832,10 +2190,20 @@ public final class MainActivity extends ComponentActivity {
                             current ? getString(R.string.current_profile, label) : label,
                             () -> {
                                 if (current) return;
-                                ++catalogGeneration;
-                                store.activate(id);
-                                getIntent().removeExtra("addAccount");
-                                recreate();
+                                accounts.execute(() -> {
+                                    boolean ok = store.readById(id) != null;
+                                    ui.post(() -> {
+                                        if (destroyed) return;
+                                        if (!ok) {
+                                            confirmRemoveUnreadableProfile(id, label);
+                                            return;
+                                        }
+                                        ++catalogGeneration;
+                                        store.activate(id);
+                                        getIntent().removeExtra("addAccount");
+                                        recreate();
+                                    });
+                                });
                             });
             item.setMinimumHeight(dp(44));
             rows.addView(item);
@@ -1859,6 +2227,28 @@ public final class MainActivity extends ComponentActivity {
         dialog.show(initial);
     }
 
+    private void confirmRemoveUnreadableProfile(String id, String label) {
+        TvDialog dialog = new TvDialog(this, getString(R.string.profile_unreadable_title));
+        dialog.add(text(getString(R.string.profile_unreadable_detail, label), 17, DIM), 8);
+        LinearLayout actions = new LinearLayout(this);
+        Button cancel = button(R.string.cancel, dialog::dismiss);
+        addButton(actions, cancel);
+        Button remove =
+                dialog.action(
+                        R.string.remove_profile,
+                        () -> {
+                            store.removeId(id);
+                            new File(getCacheDir(), "lineup-v1-" + id).delete();
+                            if (api == null && signIn != null)
+                                signIn.sources(getString(R.string.profile_removed), false, false);
+                            else toast(getString(R.string.profile_removed));
+                        });
+        remove.setBackground(dangerBackground());
+        addButton(actions, remove);
+        dialog.add(actions, 16);
+        dialog.show(cancel);
+    }
+
     void showPrivacyPolicy() {
         TvDialog dialog = new TvDialog(this, getString(R.string.privacy_policy));
         TextView policy =
@@ -1868,10 +2258,48 @@ public final class MainActivity extends ComponentActivity {
                                 getResources().getStringArray(R.array.privacy_policy_sections)),
                         17,
                         TEXT);
-        var scroll = dialog.scroll(policy, 280);
+        ScrollView scroll = dialog.scroll(policy, 280);
         scroll.setFocusable(true);
         dialog.add(button(R.string.close, dialog::dismiss), 8);
         dialog.show(scroll);
+    }
+
+    private void showLicenses() {
+        TvDialog dialog = new TvDialog(this, getString(R.string.open_source_licenses));
+        TextView body = text(getString(R.string.guide_loading), 15, TEXT);
+        ScrollView scroll = dialog.scroll(body, 280);
+        scroll.setFocusable(true);
+        Button close = button(R.string.close, dialog::dismiss);
+        dialog.add(close, 8);
+        dialog.show(scroll);
+        accounts.execute(() -> {
+            StringBuilder notices = new StringBuilder();
+            for (String dir : new String[] {"licenses", "phone-licenses"}) {
+                try {
+                    String[] files = getAssets().list(dir);
+                    if (files == null) continue;
+                    Arrays.sort(files);
+                    for (String name : files) {
+                        if (notices.length() > 0)
+                            notices.append("\n\n────────────────────────\n\n");
+                        notices.append(name).append("\n\n");
+                        try (InputStream in = getAssets().open(dir + "/" + name)) {
+                            ByteArrayOutputStream out = new ByteArrayOutputStream();
+                            byte[] buf = new byte[4096];
+                            for (int n; (n = in.read(buf)) != -1; ) out.write(buf, 0, n);
+                            notices.append(
+                                    new String(out.toByteArray(), StandardCharsets.UTF_8).trim());
+                        }
+                    }
+                } catch (IOException ignored) {
+                    /* Missing optional notice folder. */
+                }
+            }
+            String text = notices.toString();
+            ui.post(() -> {
+                if (!destroyed && dialog.isShowing()) body.setText(text);
+            });
+        });
     }
 
     private void serverDialog() {
@@ -1881,6 +2309,7 @@ public final class MainActivity extends ComponentActivity {
         address.setSingleLine();
         address.setEllipsize(TextUtils.TruncateAt.MIDDLE);
         dialog.add(address, 8);
+        dialog.add(text(getString(R.string.version_label, BuildConfig.VERSION_NAME), 14, DIM), 2);
         Button refresh =
                 dialog.action(
                         R.string.refresh_channels,
@@ -1890,10 +2319,12 @@ public final class MainActivity extends ComponentActivity {
                                         toast(getString(R.string.local_network_access));
                                         return;
                                     }
+                                    if (api instanceof PlaylistSource playlist)
+                                        playlist.invalidateGuide();
                                     loadCatalog();
                                 }));
         Button switchProfile = dialog.action(R.string.switch_profile, this::profiles);
-        dialog.add(switchProfile, 16);
+        dialog.add(switchProfile, 14);
         dialog.add(refresh, 8);
         Button filter = button(qualityFilterLabel(), null);
         filter.setOnClickListener(view -> {
@@ -1902,12 +2333,14 @@ public final class MainActivity extends ComponentActivity {
         });
         dialog.add(filter, 8);
         dialog.add(button(R.string.privacy_policy, this::showPrivacyPolicy), 8);
+        dialog.add(button(R.string.open_source_licenses, this::showLicenses), 8);
         dialog.add(button(R.string.close, dialog::dismiss), 8);
-        dialog.add(
+        Button signOut =
                 dialog.action(
                         profile.direct() ? R.string.remove_profile : R.string.sign_out,
-                        this::confirmSignOut),
-                16);
+                        this::confirmSignOut);
+        signOut.setBackground(dangerBackground());
+        dialog.add(signOut, 14);
         dialog.show(switchProfile);
     }
 
@@ -1921,9 +2354,10 @@ public final class MainActivity extends ComponentActivity {
         LinearLayout actions = new LinearLayout(this);
         Button keep = button(R.string.keep_filter_on, dialog::dismiss);
         addButton(actions, keep);
-        addButton(
-                actions,
-                dialog.action(R.string.turn_filter_off, () -> setQualityFilter(false, filter)));
+        Button turnOff =
+                dialog.action(R.string.turn_filter_off, () -> setQualityFilter(false, filter));
+        turnOff.setBackground(dangerBackground());
+        addButton(actions, turnOff);
         dialog.add(actions, 16);
         dialog.show(keep);
     }
@@ -1941,10 +2375,9 @@ public final class MainActivity extends ComponentActivity {
         TvDialog dialog =
                 new TvDialog(
                         this,
-                        getString(
-                                profile.direct()
-                                        ? R.string.remove_profile_title
-                                        : R.string.sign_out_title));
+                        profile.direct()
+                                ? getString(R.string.remove_profile_title)
+                                : getString(R.string.sign_out_title, profile.name()));
         dialog.add(
                 text(
                         profile.direct()
@@ -1963,6 +2396,7 @@ public final class MainActivity extends ComponentActivity {
                 dialog.action(
                         profile.direct() ? R.string.remove_profile : R.string.sign_out,
                         () -> signOut(true));
+        signOut.setBackground(dangerBackground());
         addButton(actions, signOut);
         dialog.add(actions, 16);
         dialog.show(cancel);
@@ -1971,6 +2405,10 @@ public final class MainActivity extends ComponentActivity {
     private void signOut(boolean revoke) {
         ++catalogGeneration;
         ++visibleGeneration;
+        ui.removeCallbacks(loadingRefresh);
+        ui.removeCallbacks(minute);
+        ui.removeCallbacks(guideRefresh);
+        ui.removeCallbacks(hideWatchControls);
         TvSource server = api;
         signingOut = revoke;
         player.destroy(
@@ -1984,7 +2422,7 @@ public final class MainActivity extends ComponentActivity {
                                                 server instanceof PlaylistSource
                                                         ? R.string.profile_removed
                                                         : R.string.signed_out);
-                            } catch (java.io.IOException failure) {
+                            } catch (IOException failure) {
                                 message =
                                         getString(
                                                 failure instanceof Jellyfin.HttpFailure http
@@ -1999,11 +2437,16 @@ public final class MainActivity extends ComponentActivity {
                             });
                         }
                         : null);
+        releaseMediaSession();
         player = null;
         api = null;
         selected = null;
+        playingPrimaryId = "";
+        playingSecondaryId = "";
         resumeMain = null;
         resumeInset = null;
+        resumeMainFallback = false;
+        resumeInsetFallback = false;
         fullLineup = filteredLineup = List.of();
         favorites = Set.of();
         favoriteOverrides.clear();
@@ -2037,21 +2480,24 @@ public final class MainActivity extends ComponentActivity {
     protected void onStart() {
         super.onStart();
         foreground = true;
-        if (api != null && player != null) {
-            if (resumeMain != null) player.tune(api, resumeMain, false, resumeMainPaused);
+        if (api != null && signIn == null && player != null) {
+            if (resumeMain != null)
+                player.tune(api, resumeMain, false, resumeMainPaused, resumeMainFallback);
             if (resumeInset != null && resumeMain != null)
-                player.tune(api, resumeInset, true, resumeInsetPaused);
+                player.tune(api, resumeInset, true, resumeInsetPaused, resumeInsetFallback);
             resumeMain = null;
             resumeInset = null;
+            resumeMainFallback = false;
+            resumeInsetFallback = false;
             scheduleGuide();
         }
-        ui.postDelayed(minute, 30_000);
+        if (api != null && signIn == null) ui.postDelayed(minute, 30_000);
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        if (loadProblem != null) loadCatalog();
+        if (signIn == null && loadProblem != null && !needsLocalNetworkPermission()) loadCatalog();
     }
 
     @Override
@@ -2067,14 +2513,15 @@ public final class MainActivity extends ComponentActivity {
             resumeInset = player.secondary();
             resumeMainPaused = player.primaryStatus() == Playback.Status.PAUSED;
             resumeInsetPaused = player.secondaryStatus() == Playback.Status.PAUSED;
+            resumeMainFallback = player.primaryFallback();
+            resumeInsetFallback = player.secondaryFallback();
             player.stopAll();
         }
         super.onStop();
     }
 
     @Override
-    public void dump(
-            String prefix, java.io.FileDescriptor fd, java.io.PrintWriter writer, String[] args) {
+    public void dump(String prefix, FileDescriptor fd, PrintWriter writer, String[] args) {
         super.dump(prefix, fd, writer, args);
         if (player != null) player.dump(writer);
     }
@@ -2088,6 +2535,7 @@ public final class MainActivity extends ComponentActivity {
         ++catalogGeneration;
         ++visibleGeneration;
         ui.removeCallbacks(hideWatchControls);
+        releaseMediaSession();
         if (signIn != null) signIn.cancel();
         if (player != null) player.destroy(null);
         accounts.shutdownNow();
@@ -2106,6 +2554,12 @@ public final class MainActivity extends ComponentActivity {
             return true;
         }
         if (fullscreen && event.getAction() == KeyEvent.ACTION_DOWN) {
+            if (event.getRepeatCount() == 0
+                    && (key == KeyEvent.KEYCODE_CHANNEL_UP
+                            || key == KeyEvent.KEYCODE_CHANNEL_DOWN)) {
+                zapChannel(key == KeyEvent.KEYCODE_CHANNEL_DOWN ? 1 : -1);
+                return true;
+            }
             boolean navigation =
                     key == KeyEvent.KEYCODE_MENU
                             || key == KeyEvent.KEYCODE_DPAD_CENTER
@@ -2122,6 +2576,20 @@ public final class MainActivity extends ComponentActivity {
             scheduleWatchControls();
         }
         return false;
+    }
+
+    private void zapChannel(int delta) {
+        if (api == null || player == null || adapter == null || adapter.channels.size() < 2) return;
+        List<Channels.Channel> channels = adapter.channels;
+        Channels.Channel current = player.primary();
+        int idx = current == null ? focusedPosition : Channels.indexOf(channels, current.id());
+        if (idx < 0) idx = focusedPosition;
+        int next = Math.floorMod(idx + delta, channels.size());
+        focusedPosition = next;
+        selected = channels.get(next);
+        updateSelection();
+        tune(selected, false);
+        if (fullscreen) showWatchControls();
     }
 
     @Override
@@ -2250,7 +2718,7 @@ public final class MainActivity extends ComponentActivity {
         @Override
         public ChannelRow onCreateViewHolder(ViewGroup parent, int type) {
             LinearLayout row = vertical();
-            row.setLayoutParams(new RecyclerView.LayoutParams(-1, dp(56)));
+            row.setLayoutParams(new RecyclerView.LayoutParams(MATCH_PARENT, dp(56)));
             row.setPadding(dp(14), dp(7), dp(10), dp(5));
             row.setBackground(focusBackground(PANEL));
             row.setFocusable(true);
@@ -2258,7 +2726,7 @@ public final class MainActivity extends ComponentActivity {
             TextView title = text("", 16, TEXT);
             title.setSingleLine();
             title.setEllipsize(TextUtils.TruncateAt.END);
-            TextView info = text("", 13, DIM);
+            TextView info = text("", 14, DIM);
             info.setSingleLine();
             info.setEllipsize(TextUtils.TruncateAt.END);
             row.addView(title);
@@ -2299,16 +2767,25 @@ public final class MainActivity extends ComponentActivity {
         public void onBindViewHolder(ChannelRow holder, int position) {
             Channels.Channel channel = channels.get(position);
             String label = channel.label();
+            boolean starred = favorites.contains(channel.id());
+            boolean playing =
+                    channel.id().equals(playingPrimaryId)
+                            || channel.id().equals(playingSecondaryId);
+            if (holder.playingStyle != playing) {
+                holder.playingStyle = playing;
+                holder.itemView.setBackground(focusBackground(playing ? ACTIVE : PANEL));
+            }
             holder.title.setText(
-                    favorites.contains(channel.id())
-                            ? getString(R.string.favorite_channel_label, label)
-                            : label);
+                    starred ? getString(R.string.favorite_channel_label, label) : label);
+            holder.title.setContentDescription(
+                    starred ? getString(R.string.favorite_channel_description, label) : label);
             holder.guide.setText(guideLine(channel.id(), false));
         }
     }
 
     private static final class ChannelRow extends RecyclerView.ViewHolder {
         final TextView title, guide;
+        boolean playingStyle;
 
         ChannelRow(View item, TextView title, TextView guide) {
             super(item);

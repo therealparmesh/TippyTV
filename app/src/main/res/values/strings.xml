@@ -4,12 +4,13 @@
     <string name="login_connecting">Connecting…</string>
     <string
     name="local_network_access"
-  >To reach sources on your network, open Settings → Permissions → Nearby devices and allow access.</string>
+  >To reach sources on your network, open Settings → Permissions and allow local network access.</string>
     <string
     name="guide_load_failed"
   >Could not load listings. Check your connection and try again.</string>
     <string name="guide_loading">Loading guide…</string>
     <string name="favorite_channel_label">★&#160;&#160;%1$s</string>
+    <string name="favorite_channel_description">%1$s, favorite</string>
     <string name="connect_heading">Connect to Jellyfin</string>
     <string
     name="connect_description"
@@ -21,6 +22,8 @@
     <string name="password_heading">Sign in with a password</string>
     <string name="username">Username</string>
     <string name="password">Password</string>
+    <string name="show_password">Show password</string>
+    <string name="hide_password">Hide password</string>
     <string name="sign_in">Sign in</string>
     <string name="change_server">Change server</string>
     <string name="enter_username">Enter your username.</string>
@@ -50,7 +53,7 @@
   >Could not save this profile on the TV. Try again.</string>
     <string name="skip_backward">Skip back 50 channels</string>
     <string name="skip_forward">Skip forward 50 channels</string>
-    <string name="channel_actions_hint">Hold Select</string>
+    <string name="channel_actions_hint">Hold Select for options</string>
     <string name="muted_inset">Muted inset</string>
     <string name="search_hint">Channel name or number</string>
     <string name="find_channel">Find a channel</string>
@@ -75,7 +78,7 @@
     <string name="refresh_channels">Refresh channels</string>
     <string name="close">Close</string>
     <string name="sign_out">Sign out</string>
-    <string name="sign_out_title">Sign out of Jellyfin?</string>
+    <string name="sign_out_title">Sign out of “%1$s”?</string>
     <string name="sign_out_description">Playback will stop on this TV.</string>
     <string name="stay_signed_in">Stay signed in</string>
     <string name="guide_current">Now</string>
@@ -117,7 +120,7 @@
     <string name="turn_filter_off">Turn filter off</string>
     <string
     name="no_filtered_channels"
-  >No channels match the content filter. You can change it in Profile.</string>
+  >All channels are hidden by the content filter. You can change it in Profile.</string>
     <string name="no_channels">No channels available for this profile.</string>
     <string name="no_channel_selected">No channel selected</string>
     <string name="choose_channel">Select a channel to start watching</string>
@@ -127,6 +130,8 @@
     <string name="close_inset">Close inset</string>
     <string name="retry">Try again</string>
     <string name="retry_inset">Retry inset</string>
+    <string name="compatible_short">Compatible</string>
+    <string name="watch_channel">Watch</string>
     <string name="tuning">Opening channel…</string>
     <string name="trying_compatible">Requesting a compatible stream…</string>
     <string name="preparing_playback">Preparing player…</string>
@@ -155,7 +160,7 @@
     <string name="stream_failed">Could not play this stream. Try again.</string>
     <string name="playback_message">%1$s\n%2$s</string>
     <string name="watching_channel">Watching · %1$s</string>
-    <string name="watch_title">%1$s  ·  Inset: %2$s</string>
+    <string name="watch_title">%1$s · Inset: %2$s</string>
     <plurals name="channel_count">
         <item quantity="one">%d channel</item>
         <item quantity="other">%d channels</item>
@@ -190,6 +195,12 @@
   >Your sign-in expired. Sign in again to continue.</string>
     <string name="switch_profile">Switch profile</string>
     <string name="current_profile">Current · %1$s</string>
+    <string name="profile_unreadable_title">Profile unavailable</string>
+    <string
+    name="profile_unreadable_detail"
+  >“%1$s” can no longer be read on this TV. Remove it and add the source again.</string>
+    <string name="open_source_licenses">Open-source licenses</string>
+    <string name="version_label">TippyTV %1$s</string>
     <string name="removing_profile">Removing profile…</string>
     <string name="profile_removed">Profile removed from this TV.</string>
     <string name="profiles">Profiles</string>
@@ -224,6 +235,9 @@
     <string
     name="playlist_read_failed"
   >Could not load channels. Check the playlist URL or selected file.</string>
+    <string
+    name="playlist_read_failed_detail"
+  >Could not load channels (%1$s). Check the playlist URL or selected file.</string>
     <string name="add_xtream">Add Xtream account</string>
     <string name="xtream_server">Server URL (http:// or https://)</string>
     <string
@@ -233,6 +247,9 @@
     <string
     name="xtream_read_failed"
   >Could not load channels. Check your server URL, username, and password.</string>
+    <string
+    name="xtream_read_failed_detail"
+  >Could not load channels (%1$s). Check your server URL, username, and password.</string>
     <string name="phone_setup">Set up with your phone</string>
     <string
     name="phone_consent"

@@ -1,5 +1,9 @@
 package com.parmesh.livetv;
 
+import static android.view.ViewGroup.LayoutParams.MATCH_PARENT;
+import static android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
+
+import android.content.res.ColorStateList;
 import android.graphics.Typeface;
 import android.os.SystemClock;
 import android.text.InputType;
@@ -19,6 +23,9 @@ import android.widget.TextView;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 
+import org.json.JSONObject;
+
+import java.io.IOException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
 
@@ -65,7 +72,8 @@ final class SignInScreen {
         Button jellyfin = action(R.string.source_jellyfin, false, this::changeServer);
         action(R.string.source_xtream, false, () -> activity.addPlaylist(true));
         action(R.string.source_playlist, false, () -> activity.addPlaylist(false));
-        action(R.string.privacy_policy, false, activity::showPrivacyPolicy);
+        Button privacy = action(R.string.privacy_policy, false, activity::showPrivacyPolicy);
+        ((LinearLayout.LayoutParams) privacy.getLayoutParams()).topMargin = activity.dp(16);
         if (signingOut) {
             for (int i = 0; i < card.getChildCount(); i++) card.getChildAt(i).setEnabled(false);
         }
@@ -147,7 +155,7 @@ final class SignInScreen {
         return true;
     }
 
-    void fromPhone(org.json.JSONObject form) {
+    void fromPhone(JSONObject form) {
         server = form.optString("address").trim();
         try {
             server = Jellyfin.serverUrl(server).toString();
@@ -181,6 +189,8 @@ final class SignInScreen {
         user.setText(username);
         user.setImeOptions(EditorInfo.IME_ACTION_NEXT | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
         user.setNextFocusForwardId(password.getId());
+        Button reveal = MainActivity.passwordToggle(activity, password);
+        card.addView(reveal, spaced(38, 6));
         Button connect = action(R.string.sign_in, true, null);
         MainActivity.submitOnDone(password, connect);
         action(R.string.change_server, false, this::changeServer);
@@ -194,7 +204,9 @@ final class SignInScreen {
             WindowCompat.getInsetsController(activity.getWindow(), root)
                     .hide(WindowInsetsCompat.Type.ime());
             connect.setEnabled(false);
-            String name = username, secret = password.getText().toString(), address = server;
+            String name = username;
+            String secret = password.getText().toString();
+            String address = server;
             int request = generation;
             activity.requestLocalNetwork(granted -> {
                 if (request != generation) return;
@@ -335,7 +347,7 @@ final class SignInScreen {
                         () -> {
                             try {
                                 new Jellyfin(session).logout();
-                            } catch (java.io.IOException ignored) {
+                            } catch (IOException ignored) {
                                 /* The canceled session was never stored. */
                             }
                         };
@@ -370,18 +382,17 @@ final class SignInScreen {
         if (description != 0)
             card.addView(
                     activity.text(activity.getString(description), 16, MainActivity.DIM),
-                    spaced(-2, 6));
+                    spaced(WRAP_CONTENT, 6));
         if (step == Step.SIGN_IN) {
             TextView address = activity.text(server, 15, MainActivity.ACCENT);
             address.setSingleLine();
             address.setEllipsize(TextUtils.TruncateAt.MIDDLE);
-            card.addView(address, spaced(-2, 5));
+            card.addView(address, spaced(WRAP_CONTENT, 5));
         }
-        feedback = activity.text("", 14, MainActivity.ACCENT);
+        feedback = activity.text("", 15, MainActivity.ACCENT);
         feedback.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         spinner = new ProgressBar(activity);
-        spinner.setIndeterminateTintList(
-                android.content.res.ColorStateList.valueOf(MainActivity.ACCENT));
+        spinner.setIndeterminateTintList(ColorStateList.valueOf(MainActivity.ACCENT));
         spinner.setVisibility(View.GONE);
     }
 
@@ -392,13 +403,15 @@ final class SignInScreen {
                 new LinearLayout.LayoutParams(activity.dp(18), activity.dp(18));
         spin.rightMargin = activity.dp(8);
         row.addView(spinner, spin);
-        row.addView(feedback, new LinearLayout.LayoutParams(0, -2, 1));
-        card.addView(row, spaced(-2, 9));
+        row.addView(feedback, new LinearLayout.LayoutParams(0, WRAP_CONTENT, 1));
+        card.addView(row, spaced(WRAP_CONTENT, 9));
         ScrollView scroll = new ScrollView(activity);
         scroll.setFocusable(false);
         scroll.setVerticalScrollBarEnabled(false);
         scroll.addView(card);
-        root.addView(scroll, new FrameLayout.LayoutParams(activity.dp(530), -2, Gravity.CENTER));
+        root.addView(
+                scroll,
+                new FrameLayout.LayoutParams(activity.dp(530), WRAP_CONTENT, Gravity.CENTER));
         root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
             int width = Math.max(0, Math.min(activity.dp(530), r - l - activity.dp(36)));
             ViewGroup.LayoutParams size = scroll.getLayoutParams();
@@ -427,7 +440,9 @@ final class SignInScreen {
         edit.setId(View.generateViewId());
         TextView caption = activity.text(activity.getString(label), 15, MainActivity.DIM);
         caption.setLabelFor(edit.getId());
-        card.addView(caption, spaced(-2, 13));
+        caption.setOnClickListener(view -> edit.requestFocusFromTouch());
+        caption.setFocusable(false);
+        card.addView(caption, spaced(WRAP_CONTENT, 13));
         card.addView(edit, spaced(48, 4));
         return edit;
     }
@@ -441,7 +456,8 @@ final class SignInScreen {
 
     private LinearLayout.LayoutParams spaced(int height, int top) {
         LinearLayout.LayoutParams size =
-                new LinearLayout.LayoutParams(-1, height < 0 ? height : activity.dp(height));
+                new LinearLayout.LayoutParams(
+                        MATCH_PARENT, height < 0 ? height : activity.dp(height));
         size.topMargin = activity.dp(top);
         return size;
     }
