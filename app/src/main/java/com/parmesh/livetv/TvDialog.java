@@ -22,6 +22,7 @@ final class TvDialog {
     private final MainActivity activity;
     private final Dialog dialog;
     private final LinearLayout card;
+    private final LinearLayout body;
     private final View opener;
     private Runnable onDismiss;
     private Runnable selection;
@@ -38,6 +39,13 @@ final class TvDialog {
         heading.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         heading.setMaxLines(2);
         card.addView(heading);
+        body = activity.vertical();
+        ScrollView scroller = new ScrollView(activity);
+        scroller.setFocusable(false);
+        scroller.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
+        scroller.setScrollBarStyle(View.SCROLLBARS_INSIDE_OVERLAY);
+        scroller.addView(body, new ViewGroup.LayoutParams(MATCH_PARENT, WRAP_CONTENT));
+        card.addView(scroller, new LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, 1));
         dialog.setTitle(title);
         dialog.setContentView(card);
         dialog.setOnDismissListener(unused -> {
@@ -55,7 +63,7 @@ final class TvDialog {
                 new LinearLayout.LayoutParams(
                         MATCH_PARENT, view instanceof Button ? activity.dp(44) : WRAP_CONTENT);
         size.topMargin = activity.dp(top);
-        card.addView(view, size);
+        body.addView(view, size);
     }
 
     Button action(int label, Runnable action) {
@@ -103,7 +111,7 @@ final class TvDialog {
         LinearLayout.LayoutParams size =
                 new LinearLayout.LayoutParams(MATCH_PARENT, activity.dp(height));
         size.topMargin = activity.dp(12);
-        card.addView(scroll, size);
+        body.addView(scroll, size);
         return scroll;
     }
 
@@ -122,10 +130,22 @@ final class TvDialog {
                 Math.min(activity.dp(580), Math.max(activity.dp(240), width - activity.dp(32)));
         window.setLayout(dialogWidth, WRAP_CONTENT);
         if (height > 0) {
-            int maxHeight = Math.max(activity.dp(240), height - activity.dp(48));
-            card.post(() -> {
-                if (dialog.isShowing() && card.getHeight() > maxHeight)
-                    window.setLayout(dialogWidth, maxHeight);
+            Runnable clamp =
+                    () -> {
+                        int decorHeight = decor.getHeight();
+                        if (dialog.isShowing() && decorHeight > 0) {
+                            int maxHeight =
+                                    Math.max(activity.dp(240), decorHeight - activity.dp(48));
+                            if (card.getHeight() > maxHeight)
+                                window.setLayout(dialogWidth, maxHeight);
+                        }
+                    };
+            card.post(clamp);
+            card.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+                int decorHeight = decor.getHeight();
+                if (decorHeight > 0
+                        && b - t > Math.max(activity.dp(240), decorHeight - activity.dp(48)))
+                    card.post(clamp);
             });
         }
         if (focus != null) {

@@ -33,8 +33,13 @@ public class PlaybackProgressTest {
     @Test
     public void progressingFramesAndPausePreventRecovery() {
         PlaybackProgress progress = new PlaybackProgress(0);
+        assertFalse(progress.advanced());
         progress.sample(100, 0);
+        assertFalse(progress.advanced());
+        progress.sample(100, 500);
+        assertFalse(progress.advanced());
         progress.sample(200, 25_000);
+        assertTrue(progress.advanced());
         assertFalse(progress.stalled(30_000, false));
         assertFalse(progress.stalled(90_000, true));
         assertFalse(progress.stalled(95_000, false));

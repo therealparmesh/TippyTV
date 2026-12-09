@@ -504,7 +504,6 @@ public final class MainActivity extends ComponentActivity {
 
     void signedIn(Jellyfin.Session session) {
         dismissDialogs();
-        releaseMediaSession();
         if (signIn != null) signIn.cancel();
         signIn = null;
         accounts.execute(() -> {
@@ -525,6 +524,7 @@ public final class MainActivity extends ComponentActivity {
                     else toast(getString(R.string.sign_in_not_saved));
                     return;
                 }
+                releaseMediaSession();
                 getIntent().removeExtra("addAccount");
                 if (api == null) connected(session);
                 else recreate();
@@ -610,7 +610,10 @@ public final class MainActivity extends ComponentActivity {
 
                     @Override
                     public void onStop() {
-                        if (foreground && signIn == null && player != null) player.stopAll();
+                        if (foreground && signIn == null && player != null) {
+                            player.stopAll();
+                            setFullscreen(false);
+                        }
                     }
 
                     @Override
@@ -1806,13 +1809,15 @@ public final class MainActivity extends ComponentActivity {
 
     private void layoutVideo() {
         // Keep both native surfaces attached while changing the video area's bounds.
-        int width = root.getWidth(), height = root.getHeight(), left = 0, top = 0;
+        int width = Math.max(0, root.getWidth() - root.getPaddingLeft() - root.getPaddingRight());
+        int height = Math.max(0, root.getHeight() - root.getPaddingTop() - root.getPaddingBottom());
+        int left = 0, top = 0;
         if (!fullscreen) {
             int[] anchor = new int[2], origin = new int[2];
             previewSlot.getLocationInWindow(anchor);
             root.getLocationInWindow(origin);
-            left = anchor[0] - origin[0];
-            top = anchor[1] - origin[1];
+            left = anchor[0] - origin[0] - root.getPaddingLeft();
+            top = anchor[1] - origin[1] - root.getPaddingTop();
             width = previewSlot.getWidth();
             height = previewSlot.getHeight();
         }
@@ -1831,6 +1836,7 @@ public final class MainActivity extends ComponentActivity {
     private void setFullscreen(boolean enabled) {
         if (fullscreen == enabled || video == null) return;
         fullscreen = enabled;
+        if (player != null) player.setFullscreen(enabled);
         video.setForeground(null);
         revealKey = KeyEvent.KEYCODE_UNKNOWN;
         ui.removeCallbacks(hideWatchControls);
@@ -1896,7 +1902,7 @@ public final class MainActivity extends ComponentActivity {
                     refreshGuideRows();
                     if (available) scheduleGuide();
                 });
-            } catch (Exception failure) {
+            } catch (Exception | OutOfMemoryError failure) {
                 ui.post(() -> {
                     if (destroyed || api != server) return;
                     guideBusy = false;
@@ -2001,7 +2007,7 @@ public final class MainActivity extends ComponentActivity {
                                                                 from,
                                                                 GUIDE_HOURS)
                                                         .get(channel.id());
-                                    } catch (Exception failure) {
+                                    } catch (Exception | OutOfMemoryError failure) {
                                         result = null;
                                     }
                                     List<Channels.Program> programs = result;
@@ -2238,7 +2244,8 @@ public final class MainActivity extends ComponentActivity {
                         R.string.remove_profile,
                         () -> {
                             store.removeId(id);
-                            new File(getCacheDir(), "lineup-v1-" + id).delete();
+                            accounts.execute(
+                                    () -> new File(getCacheDir(), "lineup-v1-" + id).delete());
                             if (api == null && signIn != null)
                                 signIn.sources(getString(R.string.profile_removed), false, false);
                             else toast(getString(R.string.profile_removed));
@@ -2485,6 +2492,7 @@ public final class MainActivity extends ComponentActivity {
                 player.tune(api, resumeMain, false, resumeMainPaused, resumeMainFallback);
             if (resumeInset != null && resumeMain != null)
                 player.tune(api, resumeInset, true, resumeInsetPaused, resumeInsetFallback);
+            if (fullscreen && player.primary() == null && resumeMain == null) setFullscreen(false);
             resumeMain = null;
             resumeInset = null;
             resumeMainFallback = false;
@@ -2502,7 +2510,7 @@ public final class MainActivity extends ComponentActivity {
 
     @Override
     protected void onStop() {
-        phone.close();
+        phone.onStop();
         foreground = false;
         ui.removeCallbacks(loadingRefresh);
         ui.removeCallbacks(minute);

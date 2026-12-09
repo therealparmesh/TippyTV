@@ -9,6 +9,7 @@ import android.util.Xml;
 
 import androidx.lifecycle.ViewModel;
 
+import okhttp3.Call;
 import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -43,6 +44,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -56,7 +59,10 @@ final class PlaylistSource implements TvSource {
     private static final long MAX_PLAYLIST_BYTES = 5L * LineupCache.MAX_BYTES;
     // Guide rows show two 14sp lines (~120–160 chars); keep comfortable headroom before
     // ellipsizing.
+    private static final int MAX_TITLE_CHARS = 120;
     private static final int MAX_DESCRIPTION_CHARS = 240;
+    private static final AtomicReference<Call> SETUP_CALL = new AtomicReference<>();
+    private static volatile boolean setupCanceled;
     private static final OkHttpClient HTTP =
             new OkHttpClient.Builder()
                     .dns(new LocalDns())
@@ -92,7 +98,8 @@ final class PlaylistSource implements TvSource {
     private Map<String, List<Channels.Program>> listings = Map.of();
     private volatile Set<String> guideIds = Set.of();
     private Set<String> loadedGuideIds;
-    private long guideExpires;
+    private volatile long guideExpires;
+    private final AtomicInteger guideInvalidations = new AtomicInteger();
     private final Object guideLock = new Object();
 
     // Setup can recreate the activity when switching profiles. Keep the validated lineup
@@ -123,15 +130,41 @@ final class PlaylistSource implements TvSource {
         stars = this.context.getSharedPreferences("stars-" + profile.user(), Context.MODE_PRIVATE);
     }
 
-    private static Response fetch(HttpUrl url) throws IOException {
-        Response r = HTTP.newCall(new Request.Builder().url(url).build()).execute();
+    static void cancelSetup() {
+        setupCanceled = true;
+        Call call = SETUP_CALL.getAndSet(null);
+        if (call != null) call.cancel();
+    }
+
+    private static Response fetch(HttpUrl url, boolean setup) throws IOException {
+        if (setup && (setupCanceled || Thread.currentThread().isInterrupted()))
+            throw new IOException("Canceled");
+        Call call = HTTP.newCall(new Request.Builder().url(url).build());
+        if (setup) {
+            SETUP_CALL.set(call);
+            if (setupCanceled) {
+                SETUP_CALL.compareAndSet(call, null);
+                call.cancel();
+                throw new IOException("Canceled");
+            }
+        }
+        Response r = call.execute();
         if (r.isSuccessful() && r.body() != null) return r;
         r.close();
         throw new IOException("Could not download source (HTTP " + r.code() + ").");
     }
 
     static String text(HttpUrl url, int limit) throws IOException {
-        try (Response r = fetch(url)) {
+        setupCanceled = false;
+        try {
+            return text(url, limit, true);
+        } finally {
+            SETUP_CALL.set(null);
+        }
+    }
+
+    private static String text(HttpUrl url, int limit, boolean setup) throws IOException {
+        try (Response r = fetch(url, setup)) {
             return body(r, limit);
         }
     }
@@ -142,11 +175,16 @@ final class PlaylistSource implements TvSource {
     }
 
     static Map<String, Entry> download(Jellyfin.Session profile) throws IOException {
-        return download(profile, false);
+        setupCanceled = false;
+        try {
+            return download(profile, false, true);
+        } finally {
+            SETUP_CALL.set(null);
+        }
     }
 
-    private static Map<String, Entry> download(Jellyfin.Session profile, boolean hadCategories)
-            throws IOException {
+    private static Map<String, Entry> download(
+            Jellyfin.Session profile, boolean hadCategories, boolean setup) throws IOException {
         HttpUrl playlist = HttpUrl.get(profile.playlist());
         if (profile.xtream()) {
             try {
@@ -154,14 +192,16 @@ final class PlaylistSource implements TvSource {
                         playlist,
                         playlist.queryParameter("username"),
                         playlist.queryParameter("password"),
-                        hadCategories);
+                        hadCategories,
+                        setup);
             } catch (CategoryFailure incomplete) {
                 throw incomplete;
             } catch (IOException unavailable) {
+                if (setup && setupCanceled) throw unavailable;
                 // Some providers expose only the M3U export.
             }
         }
-        try (Response r = fetch(playlist);
+        try (Response r = fetch(playlist, setup);
                 InputStream decoded = maybeGzip(r.body().byteStream());
                 BufferedReader reader =
                         new BufferedReader(
@@ -200,7 +240,7 @@ final class PlaylistSource implements TvSource {
     }
 
     private static Map<String, Entry> xtreamChannels(
-            HttpUrl playlist, String user, String password, boolean hadCategories)
+            HttpUrl playlist, String user, String password, boolean hadCategories, boolean setup)
             throws IOException {
         HttpUrl endpoint =
                 playlist.resolve("player_api.php")
@@ -211,13 +251,14 @@ final class PlaylistSource implements TvSource {
                         .build();
         // Fetch categories before opening get_live_streams so single-connection providers never
         // see overlapping requests, and stream channels directly in a single pass.
-        Map<String, String> categories = liveCategories(endpoint, hadCategories);
+        Map<String, String> categories = liveCategories(endpoint, hadCategories, setup);
         Map<String, List<String>> singletonGroups = new HashMap<>(categories.size() * 2);
         Map<String, Boolean> adultGroups = new HashMap<>(categories.size() * 2);
-        categories.forEach((cid, group) -> {
-            singletonGroups.put(cid, List.of(group));
-            adultGroups.put(cid, Channels.adultGroup(group));
-        });
+        categories.forEach(
+                (cid, group) -> {
+                    singletonGroups.put(cid, List.of(group));
+                    adultGroups.put(cid, Channels.adultGroup(group));
+                });
         HttpUrl streamBase =
                 playlist.resolve("live/")
                         .newBuilder()
@@ -225,7 +266,7 @@ final class PlaylistSource implements TvSource {
                         .addPathSegment(password)
                         .build();
         List<Entry> channels = new ArrayList<>();
-        try (Response response = fetch(endpoint);
+        try (Response response = fetch(endpoint, setup);
                 JsonReader json = new JsonReader(response.body().charStream())) {
             json.beginArray();
             while (json.hasNext()) {
@@ -338,12 +379,12 @@ final class PlaylistSource implements TvSource {
         }
     }
 
-    private static Map<String, String> liveCategories(HttpUrl endpoint, boolean hadCategories)
-            throws CategoryFailure {
+    private static Map<String, String> liveCategories(
+            HttpUrl endpoint, boolean hadCategories, boolean setup) throws IOException {
         HttpUrl url =
                 endpoint.newBuilder().setQueryParameter("action", "get_live_categories").build();
         try {
-            JSONArray categories = new JSONArray(text(url, 2_000_000));
+            JSONArray categories = new JSONArray(text(url, 2_000_000, setup));
             Map<String, String> ids = new HashMap<>();
             for (int i = 0; i < categories.length(); i++) {
                 JSONObject category = categories.optJSONObject(i);
@@ -358,6 +399,7 @@ final class PlaylistSource implements TvSource {
                 throw new JSONException("Invalid Xtream categories");
             return ids;
         } catch (IOException | JSONException unavailable) {
+            if (setup && setupCanceled) throw new IOException("Canceled", unavailable);
             // Some providers never supply categories. Preserve a previously categorized lineup on
             // failure.
             if (hadCategories) throw new CategoryFailure(unavailable);
@@ -511,7 +553,8 @@ final class PlaylistSource implements TvSource {
                                 profile,
                                 profile.xtream()
                                         && entries.values().stream()
-                                                .anyMatch(e -> !e.categories().isEmpty()));
+                                                .anyMatch(e -> !e.categories().isEmpty()),
+                                false);
                 return lastDownload;
             } finally {
                 nextRecoveryRefresh = SystemClock.elapsedRealtime() + RECOVERY_REFRESH_MS;
@@ -527,17 +570,19 @@ final class PlaylistSource implements TvSource {
         Map<String, ?> favorites = stars.getAll();
         Set<String> ids = new HashSet<>();
         List<Channels.Channel> channels = new ArrayList<>(loaded.size());
-        loaded.forEach((id, entry) -> {
-            if (!profile.guide().isEmpty() && !entry.guide().isEmpty()) ids.add(entry.guide());
-            channels.add(
-                    new Channels.Channel(
-                            id,
-                            entry.name(),
-                            entry.number(),
-                            entry.name().equals(favorites.get(id)),
-                            entry.adult(),
-                            entry.categories()));
-        });
+        loaded.forEach(
+                (id, entry) -> {
+                    if (!profile.guide().isEmpty() && !entry.guide().isEmpty())
+                        ids.add(entry.guide());
+                    channels.add(
+                            new Channels.Channel(
+                                    id,
+                                    entry.name(),
+                                    entry.number(),
+                                    entry.name().equals(favorites.get(id)),
+                                    entry.adult(),
+                                    entry.categories()));
+                });
         entries = loaded;
         if (!ids.equals(guideIds)) guideIds = ids;
         return channels;
@@ -622,8 +667,100 @@ final class PlaylistSource implements TvSource {
     }
 
     void invalidateGuide() {
-        synchronized (guideLock) {
-            guideExpires = 0;
+        guideInvalidations.incrementAndGet();
+        guideExpires = 0;
+    }
+
+    private static String trimTo(String text, int max) {
+        String trimmed = text.trim();
+        return trimmed.length() > max ? trimmed.substring(0, max) + "…" : trimmed;
+    }
+
+    static final class GuideBudget {
+        private final long now;
+        private final long guideWindowMs;
+        private final long nearHorizon;
+        private final int maxPrograms;
+        private final long maxChars;
+        private int horizonDays = MainActivity.GUIDE_DAYS;
+        private long horizon;
+        private long remainingDescChars;
+        private int totalPrograms;
+        private long totalChars;
+        final Map<String, List<Channels.Program>> rows = new HashMap<>();
+
+        GuideBudget(long now, int maxPrograms, long maxChars, long maxDescChars) {
+            this.now = now;
+            this.guideWindowMs = MainActivity.GUIDE_HOURS * 3_600_000L;
+            this.nearHorizon = now + GUIDE_TTL_MS + guideWindowMs;
+            this.horizon = now + MainActivity.GUIDE_DAYS * 86_400_000L;
+            this.maxPrograms = Math.max(0, maxPrograms);
+            this.maxChars = Math.max(0, maxChars);
+            this.remainingDescChars = Math.max(0, maxDescChars);
+        }
+
+        boolean full() {
+            return horizonDays == 0 && (totalPrograms >= maxPrograms || totalChars >= maxChars);
+        }
+
+        boolean near(long start, long stop) {
+            return start >= 0
+                    && start < nearHorizon
+                    && (stop == -1 ? start >= now - guideWindowMs : stop > now);
+        }
+
+        boolean accepts(long start, long stop) {
+            if (full() || start < 0 || start >= horizon) return false;
+            return stop == -1
+                    ? start >= now - 86_400_000L
+                    : stop > now - 3_600_000L && stop > start;
+        }
+
+        boolean wantsDescription(long start, long stop) {
+            return remainingDescChars > 0 && near(start, stop);
+        }
+
+        private void shrink(int neededChars) {
+            while (horizonDays > 0
+                    && (totalPrograms >= maxPrograms || totalChars + neededChars > maxChars)) {
+                horizon = --horizonDays == 0 ? nearHorizon : now + horizonDays * 86_400_000L;
+                for (var it = rows.values().iterator(); it.hasNext(); ) {
+                    List<Channels.Program> list = it.next();
+                    list.removeIf(
+                            p -> {
+                                if (p.start() < horizon) return false;
+                                totalPrograms--;
+                                totalChars -= p.title().length() + p.description().length();
+                                return true;
+                            });
+                    if (list.isEmpty()) it.remove();
+                }
+            }
+        }
+
+        boolean add(String channel, String rawTitle, long start, long stop, String rawDesc) {
+            if (channel == null || !accepts(start, stop)) return false;
+            String title = trimTo(rawTitle, MAX_TITLE_CHARS);
+            if (title.isEmpty()) return false;
+            int titleChars = title.length();
+            shrink(titleChars);
+            if (start >= horizon
+                    || totalPrograms >= maxPrograms
+                    || totalChars + titleChars > maxChars) return false;
+            String desc = "";
+            if (wantsDescription(start, stop) && rawDesc != null) {
+                String candidate = trimTo(rawDesc, MAX_DESCRIPTION_CHARS);
+                if (!candidate.isEmpty()
+                        && totalChars + titleChars + candidate.length() <= maxChars) {
+                    desc = candidate;
+                    remainingDescChars -= desc.length();
+                }
+            }
+            rows.computeIfAbsent(channel, k -> new ArrayList<>())
+                    .add(new Channels.Program(title, start, stop, desc));
+            totalPrograms++;
+            totalChars += titleChars + desc.length();
+            return true;
         }
     }
 
@@ -632,16 +769,19 @@ final class PlaylistSource implements TvSource {
         long now = System.currentTimeMillis();
         Set<String> wanted = guideIds;
         long elapsed = SystemClock.elapsedRealtime();
+        int stamp = guideInvalidations.get();
         if (wanted == loadedGuideIds && elapsed < guideExpires) return;
-        // Keep descriptions covering the entire cache lifetime + visible Guide window within ~1%
-        // of JVM max heap (2 bytes/char) so large lineups show summaries without risking OOM.
-        long guideWindowMs = MainActivity.GUIDE_HOURS * 3_600_000L;
-        long remainingDescChars = Runtime.getRuntime().maxMemory() / 200L;
-        long descHorizon = now + GUIDE_TTL_MS + guideWindowMs;
-        long guideHorizon = now + (MainActivity.GUIDE_DAYS + 1L) * 86_400_000L;
-        Map<String, List<Channels.Program>> result = new HashMap<>();
+        // Release the previous guide before parsing a replacement so peak heap does not double.
+        listings = Map.of();
+        loadedGuideIds = null;
+        guideExpires = 0;
+        long maxMemory = Runtime.getRuntime().maxMemory();
+        int maxPrograms = (int) Math.min(250_000L, Math.max(10_000L, maxMemory / 2_048L));
+        // Bound retained programs and title/description chars to a small fraction of JVM max heap,
+        // trimming the furthest days first when a large XMLTV exceeds the budget.
+        GuideBudget budget = new GuideBudget(now, maxPrograms, maxMemory / 64L, maxMemory / 200L);
         if (!wanted.isEmpty())
-            try (Response r = fetch(HttpUrl.get(profile.guide()));
+            try (Response r = fetch(HttpUrl.get(profile.guide()), false);
                     InputStream input = maybeGzip(r.body().byteStream())) {
                 XmlPullParser xml = Xml.newPullParser();
                 xml.setInput(input, null);
@@ -652,7 +792,8 @@ final class PlaylistSource implements TvSource {
                 String desc = "";
                 long start = 0;
                 long stop = 0;
-                for (int event; (event = xml.next()) != XmlPullParser.END_DOCUMENT; ) {
+                for (int event;
+                        !budget.full() && (event = xml.next()) != XmlPullParser.END_DOCUMENT; ) {
                     if (event == XmlPullParser.START_TAG && xml.getName().equals("programme")) {
                         channel = xml.getAttributeValue(null, "channel");
                         if (!wanted.contains(channel)) {
@@ -661,58 +802,45 @@ final class PlaylistSource implements TvSource {
                         }
                         start = timestamp(xml.getAttributeValue(null, "start"));
                         stop = timestamp(xml.getAttributeValue(null, "stop"));
+                        if (!budget.accepts(start, stop)) {
+                            channel = null;
+                            continue;
+                        }
                         title = "";
                         desc = "";
                     } else if (event == XmlPullParser.START_TAG
                             && channel != null
                             && title.isEmpty()
                             && xml.getName().equals("title")) {
-                        title = xml.nextText().trim();
-                    } else if (remainingDescChars > 0
-                            && event == XmlPullParser.START_TAG
+                        title = xml.nextText();
+                    } else if (event == XmlPullParser.START_TAG
                             && channel != null
                             && desc.isEmpty()
-                            && start >= 0
-                            && start < descHorizon
-                            && (stop == -1 ? start >= now - guideWindowMs : stop > now)
+                            && budget.wantsDescription(start, stop)
                             && xml.getName().equals("desc")) {
-                        String raw = xml.nextText().trim();
-                        if (!raw.isEmpty()) {
-                            desc =
-                                    raw.length() > MAX_DESCRIPTION_CHARS
-                                            ? raw.substring(0, MAX_DESCRIPTION_CHARS) + "…"
-                                            : raw;
-                            remainingDescChars -= desc.length();
-                        }
+                        desc = xml.nextText();
                     } else if (event == XmlPullParser.END_TAG
                             && xml.getName().equals("programme")) {
-                        if (channel != null
-                                && !title.isEmpty()
-                                && start >= 0
-                                && (stop == -1
-                                        ? start >= now - 86_400_000L
-                                        : stop > now - 86_400_000L && stop > start)
-                                && start < guideHorizon)
-                            result.computeIfAbsent(channel, k -> new ArrayList<>())
-                                    .add(new Channels.Program(title, start, stop, desc));
+                        if (channel != null) budget.add(channel, title, start, stop, desc);
                         channel = null;
                     }
                 }
             } catch (XmlPullParserException e) {
                 throw new IOException("Could not read program guide.", e);
             }
-        finishGuide(result);
-        listings = result;
+        finishGuide(budget.rows);
+        listings = budget.rows;
         loadedGuideIds = wanted;
-        guideExpires = SystemClock.elapsedRealtime() + GUIDE_TTL_MS;
+        if (guideInvalidations.get() == stamp)
+            guideExpires = SystemClock.elapsedRealtime() + GUIDE_TTL_MS;
     }
 
     private static InputStream maybeGzip(InputStream stream) throws IOException {
-        BufferedInputStream raw = new BufferedInputStream(stream);
+        BufferedInputStream raw = new BufferedInputStream(stream, 65536);
         raw.mark(2);
         boolean gzip = raw.read() == 31 && raw.read() == 139;
         raw.reset();
-        return gzip ? new GZIPInputStream(raw) : raw;
+        return gzip ? new GZIPInputStream(raw, 65536) : raw;
     }
 
     static void finishGuide(Map<String, List<Channels.Program>> rows) {

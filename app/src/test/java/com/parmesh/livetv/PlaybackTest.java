@@ -31,4 +31,20 @@ public class PlaybackTest {
         assertEquals(0f, MpvView.normalizeFrameRate(Double.NaN), 0.001f);
         assertEquals(0f, MpvView.normalizeFrameRate(Double.POSITIVE_INFINITY), 0.001f);
     }
+
+    @Test
+    public void targetVolumeRespectsMuteAndDucking() {
+        assertEquals(100, Playback.targetVolume(false, false));
+        assertEquals(20, Playback.targetVolume(false, true));
+        assertEquals(0, Playback.targetVolume(true, false));
+        assertEquals(0, Playback.targetVolume(true, true));
+    }
+
+    @Test
+    public void targetFrameRateAppliesOnlyToFullscreenPrimary() {
+        assertEquals(59.94, Playback.targetFrameRate(true, true, 59.94), 0.001);
+        assertEquals(0.0, Playback.targetFrameRate(false, true, 59.94), 0.001);
+        assertEquals(0.0, Playback.targetFrameRate(true, false, 59.94), 0.001);
+        assertEquals(0.0, Playback.targetFrameRate(false, false, 59.94), 0.001);
+    }
 }

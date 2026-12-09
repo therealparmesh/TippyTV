@@ -44,7 +44,14 @@ public class JellyfinUrlTest {
                     "https://server.test:8097/jellyfin/video.ts?api_key=token",
                     client.playbackUrl("video.ts").toString());
             assertEquals(
-                    "/jellyfin/video.ts", client.playbackUrl("/jellyfin/video.ts").encodedPath());
+                    "https://server.test:8097/jellyfin/videos/abc/master.m3u8?Static=false&api_key=token",
+                    client.playbackUrl("/videos/abc/master.m3u8?Static=false").toString());
+            assertEquals(
+                    "https://server.test:8097/jellyfin/videos/abc/master.m3u8?Static=false&api_key=token",
+                    client.playbackUrl("/jellyfin/videos/abc/master.m3u8?Static=false").toString());
+            assertEquals(
+                    "/jellyfin/jellyfin2/video.ts",
+                    client.playbackUrl("/jellyfin2/video.ts").encodedPath());
             for (String remote :
                     new String[] {
                         "//provider.test/video.ts",

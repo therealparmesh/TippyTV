@@ -192,6 +192,44 @@ public class PlaylistSourceTest {
     }
 
     @Test
+    public void guideBudgetTrimsFurthestDaysFirstAndEnforcesCharCaps() {
+        long now = 1_700_000_000_000L;
+        long hour = 3_600_000L;
+        long day = 24 * hour;
+        var budget = new PlaylistSource.GuideBudget(now, 3, 200, 60);
+        // Outside past/future windows are rejected.
+        assertFalse(budget.add("ch1", "Old", now - 3 * hour, now - 2 * hour, "desc"));
+        assertFalse(
+                budget.add(
+                        "ch1",
+                        "Too far",
+                        now + (MainActivity.GUIDE_DAYS + 1L) * day,
+                        now + (MainActivity.GUIDE_DAYS + 1L) * day + hour,
+                        "desc"));
+        // Fill the cap with near + day 1 + day 5 on channel 1.
+        assertTrue(budget.add("ch1", "Now 1", now, now + hour, "Live 1"));
+        assertTrue(budget.add("ch1", "Day 1", now + day + hour, now + day + 2 * hour, "ignored"));
+        assertTrue(budget.add("ch1", "Day 5", now + 5 * day, now + 5 * day + hour, "ignored"));
+        // Channel 2's near-term program trims day 5 while preserving day 1 and near-term rows.
+        assertTrue(budget.add("ch2", "Now 2", now, now + hour, "Live 2"));
+        assertEquals(2, budget.rows.get("ch1").size());
+        assertEquals("Day 1", budget.rows.get("ch1").get(1).title());
+        assertEquals("", budget.rows.get("ch1").get(1).description());
+        assertEquals("Live 2", budget.rows.get("ch2").get(0).description());
+        // Channel 3's near-term program trims day 1 so every channel keeps its near-term listing.
+        assertTrue(budget.add("ch3", "Now 3", now, now + hour, "Live 3"));
+        assertEquals(1, budget.rows.get("ch1").size());
+        assertFalse(budget.add("ch4", "Now 4", now, now + hour, "Live 4"));
+        assertTrue(budget.full());
+
+        // Char cap drops description when only the title fits, and rejects once title exceeds cap.
+        var tight = new PlaylistSource.GuideBudget(now, 10, 12, 100);
+        assertTrue(tight.add("ch1", "TitleOne", now, now + hour, "Long description"));
+        assertEquals("", tight.rows.get("ch1").get(0).description());
+        assertFalse(tight.add("ch1", "TitleTwo", now + hour, now + 2 * hour, ""));
+    }
+
+    @Test
     public void gistApiUrlParsesPinnedAndUnpinnedPages() throws IOException {
         assertEquals(
                 "https://api.github.com/gists/abcdef1234",

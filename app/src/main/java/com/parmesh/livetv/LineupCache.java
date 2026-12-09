@@ -25,6 +25,7 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 
@@ -36,18 +37,19 @@ import javax.crypto.spec.GCMParameterSpec;
 final class LineupCache {
     // Compressed snapshots are optional. Bound heap use on low-memory TVs.
     static final int MAX_BYTES = 25 * 1024 * 1024;
-    // AtomicFile requires coordination across activity instances sharing a profile.
-    private static final Object FILES = new Object();
+    private static final int IO_BUFFER_BYTES = 64 * 1024;
+    // AtomicFile requires per-file coordination across activity instances sharing a profile.
+    private static final ConcurrentHashMap<String, Object> LOCKS = new ConcurrentHashMap<>();
     private final AtomicFile file;
-    private boolean closed;
+    private final Object lock;
+    private volatile boolean closed;
+    private volatile boolean removed;
     private byte[] savedDigest;
 
     LineupCache(Context context, Jellyfin.Session profile) {
-        file =
-                new AtomicFile(
-                        new File(
-                                context.getCacheDir(),
-                                "lineup-v1-" + SessionStore.profileId(profile)));
+        String name = "lineup-v1-" + SessionStore.profileId(profile);
+        file = new AtomicFile(new File(context.getCacheDir(), name));
+        lock = LOCKS.computeIfAbsent(name, key -> new Object());
     }
 
     List<Channels.Channel> read(TvSource source) {
@@ -85,7 +87,9 @@ final class LineupCache {
             try (DataInputStream data =
                     new DataInputStream(
                             new BufferedInputStream(
-                                    new GZIPInputStream(new ByteArrayInputStream(compressed))))) {
+                                    new GZIPInputStream(
+                                            new ByteArrayInputStream(compressed), IO_BUFFER_BYTES),
+                                    IO_BUFFER_BYTES))) {
                 int header = data.readInt();
                 // Older snapshots start with a nonnegative channel count and have no categories.
                 int size = header < 0 ? ~header : header;
@@ -135,16 +139,18 @@ final class LineupCache {
     }
 
     private FileInputStream open() throws FileNotFoundException {
-        synchronized (FILES) {
+        synchronized (lock) {
             return file.openRead();
         }
     }
 
-    private static void encode(
+    private void encode(
             List<Channels.Channel> channels, TvSource source, DataOutputStream data)
             throws IOException {
         data.writeInt(~channels.size());
-        for (Channels.Channel c : channels) {
+        for (int i = 0; i < channels.size(); i++) {
+            if ((i & 255) == 0 && closed) throw new ClosedLineup();
+            Channels.Channel c = channels.get(i);
             data.writeUTF(c.id());
             data.writeUTF(c.name());
             data.writeUTF(c.number());
@@ -187,7 +193,10 @@ final class LineupCache {
 
     private static final class OversizedLineup extends IOException {}
 
+    private static final class ClosedLineup extends IOException {}
+
     void write(List<Channels.Channel> channels, TvSource source) {
+        if (closed) return;
         try {
             // Hash the compressed stream directly into a discarding sink to check size and skip
             // unchanged rewrites without buffering megabytes of compressed bytes in RAM.
@@ -206,21 +215,25 @@ final class LineupCache {
                                     new GZIPOutputStream(
                                             new BoundedOutputStream(
                                                     new DigestOutputStream(sink, sha),
-                                                    MAX_BYTES - 16))))) {
+                                                    MAX_BYTES - 16),
+                                            IO_BUFFER_BYTES),
+                                    IO_BUFFER_BYTES))) {
                 encode(channels, source, measure);
             }
+            if (closed) return;
             byte[] digest = sha.digest();
             if (Arrays.equals(digest, savedDigest) && file.getBaseFile().isFile()) return;
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             cipher.init(Cipher.ENCRYPT_MODE, SessionStore.key());
-            synchronized (FILES) {
+            synchronized (lock) {
                 if (closed) return;
                 FileOutputStream output = file.startWrite();
                 try {
                     output.write(cipher.getIV());
                     // Leave output open for AtomicFile.finishWrite() to fsync and close it.
                     OutputStream unclosed =
-                            new FilterOutputStream(new BufferedOutputStream(output)) {
+                            new FilterOutputStream(
+                                    new BufferedOutputStream(output, IO_BUFFER_BYTES)) {
                                 @Override
                                 public void write(byte[] b, int off, int len) throws IOException {
                                     out.write(b, off, len);
@@ -231,20 +244,31 @@ final class LineupCache {
                                     out.flush();
                                 }
                             };
+                    // Buffer compressed bytes in 64 KiB chunks before Keystore CipherOutputStream
+                    // so hardware Keymaster is not invoked per 512-byte GZIP block.
                     try (DataOutputStream data =
                             new DataOutputStream(
                                     new BufferedOutputStream(
                                             new GZIPOutputStream(
-                                                    new CipherOutputStream(unclosed, cipher))))) {
+                                                    new BufferedOutputStream(
+                                                            new CipherOutputStream(
+                                                                    unclosed, cipher),
+                                                            IO_BUFFER_BYTES),
+                                                    IO_BUFFER_BYTES),
+                                            IO_BUFFER_BYTES))) {
                         encode(channels, source, data);
                     }
+                    if (closed) throw new ClosedLineup();
                     file.finishWrite(output);
                     savedDigest = digest;
                 } catch (IOException | RuntimeException failure) {
                     file.failWrite(output);
+                    if (removed) file.delete();
                     throw failure;
                 }
             }
+        } catch (ClosedLineup ignored) {
+            // Activity closed or profile removed mid-write; cleanup already queued.
         } catch (OversizedLineup oversized) {
             clear();
         } catch (Exception | OutOfMemoryError unavailable) {
@@ -258,14 +282,20 @@ final class LineupCache {
     }
 
     void close(boolean remove) {
-        synchronized (FILES) {
-            closed = true;
-            if (remove) file.delete();
+        closed = true;
+        if (!remove) return;
+        removed = true;
+        new Thread(this::deleteFile, "lineup-delete").start();
+    }
+
+    private void deleteFile() {
+        synchronized (lock) {
+            file.delete();
         }
     }
 
     void clear() {
-        synchronized (FILES) {
+        synchronized (lock) {
             if (!closed) file.delete();
         }
     }

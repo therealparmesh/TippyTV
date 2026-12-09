@@ -25,12 +25,13 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.Callable;
-import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Future;
 import java.util.function.Consumer;
 
 final class PlaylistSetup {
     private final MainActivity activity;
-    private final Executor worker;
+    private final ExecutorService worker;
     private Map<String, String> gistFiles = Map.of();
     private String gistPage = "";
     private String selectedPlaylist;
@@ -41,7 +42,7 @@ final class PlaylistSetup {
     private String username = "";
     private String password = "";
 
-    PlaylistSetup(MainActivity activity, Executor worker, boolean xtream) {
+    PlaylistSetup(MainActivity activity, ExecutorService worker, boolean xtream) {
         this.activity = activity;
         this.worker = worker;
         this.xtream = xtream;
@@ -343,21 +344,30 @@ final class PlaylistSetup {
         dialog.add(cancel, 12);
         dialog.onCancel(this::show);
         dialog.show(cancel);
-        worker.execute(() -> {
-            Runnable finish;
-            try {
-                T value = request.call();
-                finish = () -> success.accept(value);
-            } catch (Exception failure) {
-                String message = formatError(error, failure);
-                finish = () -> show(false, message);
+        boolean[] completed = {false};
+        Future<?> task =
+                worker.submit(() -> {
+                    Runnable finish;
+                    try {
+                        T value = request.call();
+                        finish = () -> success.accept(value);
+                    } catch (Exception failure) {
+                        String message = formatError(error, failure);
+                        finish = () -> show(false, message);
+                    }
+                    Runnable result = finish;
+                    activity.runOnUiThread(() -> {
+                        if (activity.isDestroyed() || !dialog.isShowing()) return;
+                        completed[0] = true;
+                        dialog.dismiss();
+                        result.run();
+                    });
+                });
+        dialog.onDismiss(() -> {
+            if (!completed[0]) {
+                task.cancel(true);
+                PlaylistSource.cancelSetup();
             }
-            Runnable result = finish;
-            activity.runOnUiThread(() -> {
-                if (activity.isDestroyed() || !dialog.isShowing()) return;
-                dialog.dismiss();
-                result.run();
-            });
         });
     }
 

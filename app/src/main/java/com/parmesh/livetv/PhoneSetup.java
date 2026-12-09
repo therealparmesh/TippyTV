@@ -37,6 +37,7 @@ final class PhoneSetup {
     private TvDialog dialog;
     private Process process;
     private ConnectivityManager.NetworkCallback networkWatch;
+    private boolean awaitingLocalNetwork;
 
     PhoneSetup(MainActivity activity) {
         this.activity = activity;
@@ -69,7 +70,9 @@ final class PhoneSetup {
         start.setBackground(activity.focusBackground(MainActivity.PRIMARY));
         start.setOnClickListener(v -> {
             start.setEnabled(false);
+            awaitingLocalNetwork = true;
             activity.requestLocalNetwork(allowed -> {
+                awaitingLocalNetwork = false;
                 if (dialog != screen) return;
                 if (!allowed) {
                     status.setText(R.string.local_network_access);
@@ -90,7 +93,12 @@ final class PhoneSetup {
         screen.show(start);
     }
 
+    synchronized void onStop() {
+        if (!awaitingLocalNetwork) close();
+    }
+
     synchronized void close() {
+        awaitingLocalNetwork = false;
         TvDialog previous = dialog;
         dialog = null;
         stopSharing();

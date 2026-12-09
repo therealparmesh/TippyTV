@@ -25,6 +25,7 @@ import javax.crypto.spec.GCMParameterSpec;
 
 final class SessionStore {
     private static final String KEY = "jellyfin-live-session";
+    private static volatile SecretKey cachedKey;
     private final SharedPreferences prefs;
 
     SessionStore(Context context) {
@@ -131,7 +132,7 @@ final class SessionStore {
                 .toString();
     }
 
-    synchronized void save(Jellyfin.Session session) throws Exception {
+    void save(Jellyfin.Session session) throws Exception {
         String id = profileId(session);
         JSONArray a =
                 new JSONArray()
@@ -151,16 +152,18 @@ final class SessionStore {
                         + Base64.encodeToString(
                                 cipher.doFinal(a.toString().getBytes(StandardCharsets.UTF_8)),
                                 Base64.NO_WRAP);
-        SharedPreferences.Editor edit =
-                prefs.edit()
-                        .putString("profile." + id, blob)
-                        .putString("label." + id, session.label())
-                        .putString("active", id)
-                        .remove("token")
-                        .remove("user")
-                        .remove("iv");
-        if (!session.direct()) edit.putString("server", session.server());
-        if (!edit.commit()) throw new IOException("Could not save profile.");
+        synchronized (this) {
+            SharedPreferences.Editor edit =
+                    prefs.edit()
+                            .putString("profile." + id, blob)
+                            .putString("label." + id, session.label())
+                            .putString("active", id)
+                            .remove("token")
+                            .remove("user")
+                            .remove("iv");
+            if (!session.direct()) edit.putString("server", session.server());
+            if (!edit.commit()) throw new IOException("Could not save profile.");
+        }
     }
 
     synchronized void clear(Jellyfin.Session session) {
@@ -173,18 +176,28 @@ final class SessionStore {
         edit.apply();
     }
 
-    static synchronized SecretKey key() throws Exception {
-        KeyStore store = KeyStore.getInstance("AndroidKeyStore");
-        store.load(null);
-        if (store.getKey(KEY, null) instanceof SecretKey key) return key;
-        KeyGenerator generator =
-                KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
-        generator.init(
-                new KeyGenParameterSpec.Builder(
-                                KEY, KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
-                        .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                        .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                        .build());
-        return generator.generateKey();
+    static SecretKey key() throws Exception {
+        SecretKey existing = cachedKey;
+        if (existing != null) return existing;
+        synchronized (SessionStore.class) {
+            if (cachedKey != null) return cachedKey;
+            KeyStore store = KeyStore.getInstance("AndroidKeyStore");
+            store.load(null);
+            if (store.getKey(KEY, null) instanceof SecretKey key) {
+                cachedKey = key;
+                return key;
+            }
+            KeyGenerator generator =
+                    KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
+            generator.init(
+                    new KeyGenParameterSpec.Builder(
+                                    KEY, KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
+                            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                            .build());
+            SecretKey generated = generator.generateKey();
+            cachedKey = generated;
+            return generated;
+        }
     }
 }

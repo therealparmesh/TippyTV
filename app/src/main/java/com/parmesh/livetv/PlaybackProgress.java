@@ -8,6 +8,7 @@ final class PlaybackProgress {
     private static final long STALL_TIMEOUT_MS = 30_000;
     private long lastProgressAt;
     private double lastPosition = Double.NaN;
+    private boolean advanced;
 
     PlaybackProgress(long now) {
         lastProgressAt = now;
@@ -17,8 +18,13 @@ final class PlaybackProgress {
         return Double.isFinite(lastPosition);
     }
 
+    boolean advanced() {
+        return advanced;
+    }
+
     void sample(double position, long now) {
         if (position != lastPosition) {
+            if (Double.isFinite(lastPosition)) advanced = true;
             lastPosition = position;
             lastProgressAt = now;
         }

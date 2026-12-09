@@ -142,9 +142,23 @@ final class Jellyfin implements TvSource {
     }
 
     private HttpUrl resolvedPlaybackUrl(String address) throws IOException {
+        String target = address.trim();
+        String prefix = base.encodedPath();
+        while (prefix.endsWith("/")) prefix = prefix.substring(0, prefix.length() - 1);
+        if (!prefix.isEmpty()
+                && target.startsWith("/")
+                && !target.startsWith("//")
+                && !target.equals(prefix)
+                && !target.startsWith(prefix + "/")) {
+            target = prefix + target;
+        }
         // Treat a reverse proxy prefix as a directory even if the saved address omits its final
         // slash.
-        HttpUrl endpoint = base.newBuilder().addPathSegment("").build().resolve(address);
+        HttpUrl baseDir =
+                base.encodedPath().endsWith("/")
+                        ? base
+                        : base.newBuilder().addPathSegment("").build();
+        HttpUrl endpoint = baseDir.resolve(target);
         if (endpoint == null || !sameOrigin(base, endpoint))
             throw new IOException("Invalid stream address.");
         return endpoint.newBuilder().setQueryParameter("api_key", session.token).build();
