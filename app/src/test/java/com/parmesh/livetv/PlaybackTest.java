@@ -1,8 +1,14 @@
 package com.parmesh.livetv;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+import android.media.AudioManager;
 
 import org.junit.Test;
+
+import java.util.concurrent.atomic.AtomicInteger;
 
 public class PlaybackTest {
     @Test
@@ -46,5 +52,75 @@ public class PlaybackTest {
         assertEquals(0.0, Playback.targetFrameRate(false, true, 59.94), 0.001);
         assertEquals(0.0, Playback.targetFrameRate(true, false, 59.94), 0.001);
         assertEquals(0.0, Playback.targetFrameRate(false, false, 59.94), 0.001);
+    }
+
+    @Test
+    public void staleAudioFocusCallbacksAfterAbandonOrDestroyCannotCorruptState() {
+        AtomicInteger requests = new AtomicInteger();
+        AtomicInteger abandons = new AtomicInteger();
+        var focus =
+                new Playback.AudioFocusState(
+                        () -> {
+                            requests.incrementAndGet();
+                            return true;
+                        },
+                        abandons::incrementAndGet);
+
+        // Initial grant.
+        assertTrue(focus.ensure());
+        assertEquals(1, requests.get());
+        assertTrue(focus.ensure());
+        assertEquals(1, requests.get());
+
+        // Duck -> unduck keeps focus without re-requesting.
+        assertEquals(
+                Playback.AudioFocusState.Action.DUCK,
+                focus.onChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK, true));
+        assertTrue(focus.ducked());
+        assertTrue(focus.ensure());
+        assertEquals(1, requests.get());
+        assertEquals(
+                Playback.AudioFocusState.Action.UNDUCK,
+                focus.onChange(AudioManager.AUDIOFOCUS_GAIN, true));
+        assertFalse(focus.ducked());
+
+        // Abandoning focus must suppress late GAIN and CAN_DUCK callbacks.
+        focus.abandon();
+        assertEquals(1, abandons.get());
+        assertEquals(
+                Playback.AudioFocusState.Action.NONE,
+                focus.onChange(AudioManager.AUDIOFOCUS_GAIN, false));
+        assertEquals(
+                Playback.AudioFocusState.Action.NONE,
+                focus.onChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK, false));
+        assertFalse(focus.ducked());
+        // Next playback must actually re-request focus from AudioManager.
+        assertTrue(focus.ensure());
+        assertEquals(2, requests.get());
+
+        // Transient loss pauses and resumes on GAIN unless cleared or abandoned.
+        assertEquals(
+                Playback.AudioFocusState.Action.PAUSE,
+                focus.onChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT, true));
+        assertEquals(
+                Playback.AudioFocusState.Action.RESUME,
+                focus.onChange(AudioManager.AUDIOFOCUS_GAIN, false));
+
+        // Permanent loss abandons and ignores subsequent stale callbacks.
+        assertEquals(
+                Playback.AudioFocusState.Action.PAUSE,
+                focus.onChange(AudioManager.AUDIOFOCUS_LOSS, true));
+        assertEquals(2, abandons.get());
+        assertEquals(
+                Playback.AudioFocusState.Action.NONE,
+                focus.onChange(AudioManager.AUDIOFOCUS_GAIN, false));
+
+        // Destroyed focus controller rejects new requests and ignores callbacks.
+        assertTrue(focus.ensure());
+        focus.markDestroyed();
+        assertFalse(focus.ensure());
+        assertEquals(
+                Playback.AudioFocusState.Action.NONE,
+                focus.onChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT, true));
     }
 }

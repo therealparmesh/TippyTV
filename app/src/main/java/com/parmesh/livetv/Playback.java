@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
 
 final class Playback {
     private static final long STATUS_POLL_MS = 500;
@@ -59,13 +60,98 @@ final class Playback {
     private final Runnable swapped;
     private final AudioManager audio;
     private final AudioFocusRequestCompat audioFocus;
-    private boolean hasAudioFocus;
-    private boolean ducked;
+    private final AudioFocusState focus;
     private boolean fullscreen;
-    private boolean resumeOnFocusGain;
+    private boolean destroyed;
     private final Runnable changed;
     private Slot primary;
     private Slot secondary;
+
+    static final class AudioFocusState {
+        enum Action {
+            NONE,
+            RESUME,
+            PAUSE,
+            DUCK,
+            UNDUCK
+        }
+
+        private final BooleanSupplier requestFocus;
+        private final Runnable abandonFocus;
+        private boolean requested;
+        private boolean hasFocus;
+        private boolean ducked;
+        private boolean resumeOnGain;
+        private boolean destroyed;
+
+        AudioFocusState(BooleanSupplier requestFocus, Runnable abandonFocus) {
+            this.requestFocus = requestFocus;
+            this.abandonFocus = abandonFocus;
+        }
+
+        boolean ducked() {
+            return ducked;
+        }
+
+        void clearResume() {
+            resumeOnGain = false;
+        }
+
+        boolean ensure() {
+            if (destroyed) return false;
+            if (hasFocus) return true;
+            boolean granted = requestFocus.getAsBoolean();
+            if (granted) {
+                requested = true;
+                hasFocus = true;
+                ducked = false;
+            }
+            return granted;
+        }
+
+        void abandon() {
+            requested = false;
+            hasFocus = false;
+            ducked = false;
+            resumeOnGain = false;
+            abandonFocus.run();
+        }
+
+        void markDestroyed() {
+            destroyed = true;
+            requested = false;
+            hasFocus = false;
+            ducked = false;
+            resumeOnGain = false;
+        }
+
+        Action onChange(int change, boolean currentlyPlaying) {
+            if (destroyed || !requested) return Action.NONE;
+            if (change == AudioManager.AUDIOFOCUS_GAIN) {
+                hasFocus = true;
+                ducked = false;
+                boolean resume = resumeOnGain;
+                resumeOnGain = false;
+                return resume ? Action.RESUME : Action.UNDUCK;
+            }
+            if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
+                    || change == AudioManager.AUDIOFOCUS_LOSS) {
+                if (change == AudioManager.AUDIOFOCUS_LOSS) {
+                    abandon();
+                } else {
+                    resumeOnGain = currentlyPlaying || resumeOnGain;
+                    hasFocus = false;
+                    ducked = false;
+                }
+                return Action.PAUSE;
+            }
+            if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
+                ducked = true;
+                return Action.DUCK;
+            }
+            return Action.NONE;
+        }
+    }
 
     private final class Slot {
         final MpvView surface;
@@ -114,59 +200,48 @@ final class Playback {
                                         .build())
                         .setOnAudioFocusChangeListener(this::audioFocusChanged)
                         .build();
+        focus =
+                new AudioFocusState(
+                        () ->
+                                AudioManagerCompat.requestAudioFocus(audio, audioFocus)
+                                        == AudioManager.AUDIOFOCUS_REQUEST_GRANTED,
+                        () -> AudioManagerCompat.abandonAudioFocusRequest(audio, audioFocus));
         primary = new Slot(mainView);
         secondary = new Slot(insetView);
         this.changed = changed;
     }
 
     private void audioFocusChanged(int change) {
-        if (change == AudioManager.AUDIOFOCUS_GAIN) {
-            hasAudioFocus = true;
-            ducked = false;
-            if (resumeOnFocusGain) setPlaying(true);
-            configure(primary);
-        } else if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
-                || change == AudioManager.AUDIOFOCUS_LOSS) {
-            resumeOnFocusGain =
-                    change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
-                            && (primary.playWhenReady || resumeOnFocusGain);
-            primary.playWhenReady = false;
-            if (primary.player != null) primary.player.setPaused(true);
-            updateRecovery(primary);
-            if (change == AudioManager.AUDIOFOCUS_LOSS) {
-                abandonAudioFocus();
-            } else {
-                hasAudioFocus = false;
-                ducked = false;
+        if (destroyed) return;
+        switch (focus.onChange(change, primary.playWhenReady)) {
+            case RESUME -> {
+                setPlaying(true);
+                configure(primary);
             }
-            changed.run();
-        } else if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
-            ducked = true;
-            if (primary.player != null) primary.player.volume(20);
+            case UNDUCK -> configure(primary);
+            case PAUSE -> {
+                primary.playWhenReady = false;
+                if (primary.player != null) primary.player.setPaused(true);
+                updateRecovery(primary);
+                changed.run();
+            }
+            case DUCK -> {
+                if (primary.player != null) primary.player.volume(20);
+            }
+            case NONE -> {}
         }
     }
 
     private boolean ensureAudioFocus() {
-        if (hasAudioFocus || ducked) return true;
-        boolean granted =
-                AudioManagerCompat.requestAudioFocus(audio, audioFocus)
-                        == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
-        if (granted) {
-            hasAudioFocus = true;
-            ducked = false;
-        }
-        return granted;
+        return focus.ensure();
     }
 
     private void abandonAudioFocus() {
-        hasAudioFocus = false;
-        ducked = false;
-        resumeOnFocusGain = false;
-        AudioManagerCompat.abandonAudioFocusRequest(audio, audioFocus);
+        focus.abandon();
     }
 
     void setFullscreen(boolean fullscreen) {
-        if (this.fullscreen == fullscreen) return;
+        if (destroyed || this.fullscreen == fullscreen) return;
         this.fullscreen = fullscreen;
         primary.surface.frameRate(
                 primary.player != null
@@ -226,8 +301,8 @@ final class Playback {
     }
 
     void setPlaying(boolean playing) {
-        if (!canPause()) return;
-        resumeOnFocusGain = false;
+        if (destroyed || !canPause()) return;
+        focus.clearResume();
         if (playing && !ensureAudioFocus()) return;
         boolean wasPlaying = primary.playWhenReady;
         primary.playWhenReady = playing;
@@ -256,9 +331,10 @@ final class Playback {
     }
 
     void retry(boolean inset) {
+        if (destroyed) return;
         Slot slot = inset ? secondary : primary;
         if (slot.api == null || slot.channel == null) return;
-        if (!inset) resumeOnFocusGain = false;
+        if (!inset) focus.clearResume();
         slot.playWhenReady = true;
         request(slot, slot.api, slot.channel, slot.fallback);
     }
@@ -273,6 +349,7 @@ final class Playback {
             boolean inset,
             boolean paused,
             boolean fallback) {
+        if (destroyed) return;
         Slot target = inset ? secondary : primary;
         Slot other = inset ? primary : secondary;
         if (other.channel != null && other.channel.id().equals(channel.id())) {
@@ -304,15 +381,16 @@ final class Playback {
             }
             return;
         }
-        if (!inset) resumeOnFocusGain = false;
+        if (!inset) focus.clearResume();
         target.playWhenReady = !paused;
         request(target, api, channel, fallback);
     }
 
     void tuneCompatible(TvSource api, Channels.Channel channel) {
+        if (destroyed) return;
         if (secondary.channel != null && secondary.channel.id().equals(channel.id()))
             stop(secondary);
-        resumeOnFocusGain = false;
+        focus.clearResume();
         primary.playWhenReady = true;
         request(primary, api, channel, true);
     }
@@ -327,6 +405,7 @@ final class Playback {
             Channels.Channel channel,
             boolean fallback,
             boolean recovering) {
+        if (destroyed) return;
         long generation = ++slot.generation;
         slot.statusSince = SystemClock.elapsedRealtime();
         if (!recovering) {
@@ -520,7 +599,8 @@ final class Playback {
     }
 
     private void reconnectLater(Slot slot, long delay) {
-        if (slot.status == Status.RETRY_WAIT) return;
+        if (destroyed || slot.status == Status.RETRY_WAIT) return;
+        ++slot.generation;
         detach(slot);
         slot.reconnectDelay = Math.max(delay, nextRetryDelay(slot.reconnectDelay));
         slot.status = Status.RETRY_WAIT;
@@ -549,7 +629,7 @@ final class Playback {
         if (slot.player != null) {
             boolean muted = slot == secondary;
             slot.player.setMuted(muted);
-            slot.player.volume(targetVolume(muted, ducked));
+            slot.player.volume(targetVolume(muted, focus.ducked()));
             slot.surface.frameRate(targetFrameRate(fullscreen, !muted, slot.player.fps()));
         } else {
             slot.surface.frameRate(0);
@@ -557,8 +637,8 @@ final class Playback {
     }
 
     void swap() {
-        if (secondary.channel == null) return;
-        resumeOnFocusGain = false;
+        if (destroyed || secondary.channel == null) return;
+        focus.clearResume();
         Slot old = primary;
         primary = secondary;
         secondary = old;
@@ -609,11 +689,13 @@ final class Playback {
     }
 
     void stopInset() {
+        if (destroyed) return;
         stop(secondary);
         changed.run();
     }
 
     void stopAll() {
+        if (destroyed) return;
         stop(primary);
         stop(secondary);
         abandonAudioFocus();
@@ -621,7 +703,7 @@ final class Playback {
     }
 
     void reconcileChannels(List<Channels.Channel> channels) {
-        if (primary.channel == null && secondary.channel == null) return;
+        if (destroyed || (primary.channel == null && secondary.channel == null)) return;
         reconcile(primary, channels);
         reconcile(secondary, channels);
         if (primary.channel != null) changed.run();
@@ -658,7 +740,10 @@ final class Playback {
     }
 
     void destroy(Runnable afterClose) {
+        if (destroyed) return;
         stopAll();
+        destroyed = true;
+        focus.markDestroyed();
         AtomicInteger remaining = new AtomicInteger(2);
         Runnable closed =
                 () -> {

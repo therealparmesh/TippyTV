@@ -61,8 +61,6 @@ final class PlaylistSource implements TvSource {
     // ellipsizing.
     private static final int MAX_TITLE_CHARS = 120;
     private static final int MAX_DESCRIPTION_CHARS = 240;
-    private static final AtomicReference<Call> SETUP_CALL = new AtomicReference<>();
-    private static volatile boolean setupCanceled;
     private static final OkHttpClient HTTP =
             new OkHttpClient.Builder()
                     .dns(new LocalDns())
@@ -97,10 +95,70 @@ final class PlaylistSource implements TvSource {
     private long nextRecoveryRefresh;
     private Map<String, List<Channels.Program>> listings = Map.of();
     private volatile Set<String> guideIds = Set.of();
-    private Set<String> loadedGuideIds;
-    private volatile long guideExpires;
-    private final AtomicInteger guideInvalidations = new AtomicInteger();
+    private final GuideValidity guideValidity = new GuideValidity();
     private final Object guideLock = new Object();
+
+    static final class Cancel {
+        private volatile boolean canceled;
+        private final AtomicReference<Call> active = new AtomicReference<>();
+
+        boolean isCanceled() {
+            return canceled || Thread.currentThread().isInterrupted();
+        }
+
+        void cancel() {
+            canceled = true;
+            Call call = active.getAndSet(null);
+            if (call != null) call.cancel();
+        }
+
+        void attach(Call call) throws IOException {
+            if (isCanceled()) {
+                call.cancel();
+                throw new IOException("Canceled");
+            }
+            active.set(call);
+            if (isCanceled()) {
+                active.compareAndSet(call, null);
+                call.cancel();
+                throw new IOException("Canceled");
+            }
+        }
+
+        void clear() {
+            active.set(null);
+        }
+    }
+
+    static final class GuideValidity {
+        private final AtomicInteger invalidations = new AtomicInteger();
+        private Set<String> loadedIds;
+        private int loadedInvalidations;
+        private long expires;
+
+        void invalidate() {
+            invalidations.incrementAndGet();
+        }
+
+        int stamp() {
+            return invalidations.get();
+        }
+
+        boolean fresh(Set<String> wanted, int stamp, long elapsed) {
+            return wanted == loadedIds && stamp == loadedInvalidations && elapsed < expires;
+        }
+
+        void reset() {
+            loadedIds = null;
+            expires = 0;
+        }
+
+        void markLoaded(Set<String> wanted, int stamp, long expiresAt) {
+            loadedIds = wanted;
+            loadedInvalidations = stamp;
+            expires = expiresAt;
+        }
+    }
 
     // Setup can recreate the activity when switching profiles. Keep the validated lineup
     // only until the new profile consumes it, without putting it into saved instance state.
@@ -130,41 +188,26 @@ final class PlaylistSource implements TvSource {
         stars = this.context.getSharedPreferences("stars-" + profile.user(), Context.MODE_PRIVATE);
     }
 
-    static void cancelSetup() {
-        setupCanceled = true;
-        Call call = SETUP_CALL.getAndSet(null);
-        if (call != null) call.cancel();
-    }
-
-    private static Response fetch(HttpUrl url, boolean setup) throws IOException {
-        if (setup && (setupCanceled || Thread.currentThread().isInterrupted()))
-            throw new IOException("Canceled");
+    private static Response fetch(HttpUrl url, Cancel cancel) throws IOException {
+        if (cancel != null && cancel.isCanceled()) throw new IOException("Canceled");
         Call call = HTTP.newCall(new Request.Builder().url(url).build());
-        if (setup) {
-            SETUP_CALL.set(call);
-            if (setupCanceled) {
-                SETUP_CALL.compareAndSet(call, null);
-                call.cancel();
-                throw new IOException("Canceled");
-            }
-        }
+        if (cancel != null) cancel.attach(call);
         Response r = call.execute();
         if (r.isSuccessful() && r.body() != null) return r;
         r.close();
         throw new IOException("Could not download source (HTTP " + r.code() + ").");
     }
 
-    static String text(HttpUrl url, int limit) throws IOException {
-        setupCanceled = false;
+    static String text(HttpUrl url, int limit, Cancel cancel) throws IOException {
         try {
-            return text(url, limit, true);
+            return fetchText(url, limit, cancel);
         } finally {
-            SETUP_CALL.set(null);
+            if (cancel != null) cancel.clear();
         }
     }
 
-    private static String text(HttpUrl url, int limit, boolean setup) throws IOException {
-        try (Response r = fetch(url, setup)) {
+    private static String fetchText(HttpUrl url, int limit, Cancel cancel) throws IOException {
+        try (Response r = fetch(url, cancel)) {
             return body(r, limit);
         }
     }
@@ -174,17 +217,16 @@ final class PlaylistSource implements TvSource {
         return r.body().string();
     }
 
-    static Map<String, Entry> download(Jellyfin.Session profile) throws IOException {
-        setupCanceled = false;
+    static Map<String, Entry> download(Jellyfin.Session profile, Cancel cancel) throws IOException {
         try {
-            return download(profile, false, true);
+            return download(profile, false, cancel);
         } finally {
-            SETUP_CALL.set(null);
+            if (cancel != null) cancel.clear();
         }
     }
 
     private static Map<String, Entry> download(
-            Jellyfin.Session profile, boolean hadCategories, boolean setup) throws IOException {
+            Jellyfin.Session profile, boolean hadCategories, Cancel cancel) throws IOException {
         HttpUrl playlist = HttpUrl.get(profile.playlist());
         if (profile.xtream()) {
             try {
@@ -193,15 +235,15 @@ final class PlaylistSource implements TvSource {
                         playlist.queryParameter("username"),
                         playlist.queryParameter("password"),
                         hadCategories,
-                        setup);
+                        cancel);
             } catch (CategoryFailure incomplete) {
                 throw incomplete;
             } catch (IOException unavailable) {
-                if (setup && setupCanceled) throw unavailable;
+                if (cancel != null && cancel.isCanceled()) throw unavailable;
                 // Some providers expose only the M3U export.
             }
         }
-        try (Response r = fetch(playlist, setup);
+        try (Response r = fetch(playlist, cancel);
                 InputStream decoded = maybeGzip(r.body().byteStream());
                 BufferedReader reader =
                         new BufferedReader(
@@ -240,7 +282,7 @@ final class PlaylistSource implements TvSource {
     }
 
     private static Map<String, Entry> xtreamChannels(
-            HttpUrl playlist, String user, String password, boolean hadCategories, boolean setup)
+            HttpUrl playlist, String user, String password, boolean hadCategories, Cancel cancel)
             throws IOException {
         HttpUrl endpoint =
                 playlist.resolve("player_api.php")
@@ -251,7 +293,7 @@ final class PlaylistSource implements TvSource {
                         .build();
         // Fetch categories before opening get_live_streams so single-connection providers never
         // see overlapping requests, and stream channels directly in a single pass.
-        Map<String, String> categories = liveCategories(endpoint, hadCategories, setup);
+        Map<String, String> categories = liveCategories(endpoint, hadCategories, cancel);
         Map<String, List<String>> singletonGroups = new HashMap<>(categories.size() * 2);
         Map<String, Boolean> adultGroups = new HashMap<>(categories.size() * 2);
         categories.forEach(
@@ -266,7 +308,7 @@ final class PlaylistSource implements TvSource {
                         .addPathSegment(password)
                         .build();
         List<Entry> channels = new ArrayList<>();
-        try (Response response = fetch(endpoint, setup);
+        try (Response response = fetch(endpoint, cancel);
                 JsonReader json = new JsonReader(response.body().charStream())) {
             json.beginArray();
             while (json.hasNext()) {
@@ -380,11 +422,11 @@ final class PlaylistSource implements TvSource {
     }
 
     private static Map<String, String> liveCategories(
-            HttpUrl endpoint, boolean hadCategories, boolean setup) throws IOException {
+            HttpUrl endpoint, boolean hadCategories, Cancel cancel) throws IOException {
         HttpUrl url =
                 endpoint.newBuilder().setQueryParameter("action", "get_live_categories").build();
         try {
-            JSONArray categories = new JSONArray(text(url, 2_000_000, setup));
+            JSONArray categories = new JSONArray(fetchText(url, 2_000_000, cancel));
             Map<String, String> ids = new HashMap<>();
             for (int i = 0; i < categories.length(); i++) {
                 JSONObject category = categories.optJSONObject(i);
@@ -399,7 +441,7 @@ final class PlaylistSource implements TvSource {
                 throw new JSONException("Invalid Xtream categories");
             return ids;
         } catch (IOException | JSONException unavailable) {
-            if (setup && setupCanceled) throw new IOException("Canceled", unavailable);
+            if (cancel != null && cancel.isCanceled()) throw new IOException("Canceled", unavailable);
             // Some providers never supply categories. Preserve a previously categorized lineup on
             // failure.
             if (hadCategories) throw new CategoryFailure(unavailable);
@@ -554,7 +596,7 @@ final class PlaylistSource implements TvSource {
                                 profile.xtream()
                                         && entries.values().stream()
                                                 .anyMatch(e -> !e.categories().isEmpty()),
-                                false);
+                                null);
                 return lastDownload;
             } finally {
                 nextRecoveryRefresh = SystemClock.elapsedRealtime() + RECOVERY_REFRESH_MS;
@@ -667,8 +709,7 @@ final class PlaylistSource implements TvSource {
     }
 
     void invalidateGuide() {
-        guideInvalidations.incrementAndGet();
-        guideExpires = 0;
+        guideValidity.invalidate();
     }
 
     private static String trimTo(String text, int max) {
@@ -769,19 +810,18 @@ final class PlaylistSource implements TvSource {
         long now = System.currentTimeMillis();
         Set<String> wanted = guideIds;
         long elapsed = SystemClock.elapsedRealtime();
-        int stamp = guideInvalidations.get();
-        if (wanted == loadedGuideIds && elapsed < guideExpires) return;
+        int stamp = guideValidity.stamp();
+        if (guideValidity.fresh(wanted, stamp, elapsed)) return;
         // Release the previous guide before parsing a replacement so peak heap does not double.
         listings = Map.of();
-        loadedGuideIds = null;
-        guideExpires = 0;
+        guideValidity.reset();
         long maxMemory = Runtime.getRuntime().maxMemory();
         int maxPrograms = (int) Math.min(250_000L, Math.max(10_000L, maxMemory / 2_048L));
         // Bound retained programs and title/description chars to a small fraction of JVM max heap,
         // trimming the furthest days first when a large XMLTV exceeds the budget.
         GuideBudget budget = new GuideBudget(now, maxPrograms, maxMemory / 64L, maxMemory / 200L);
         if (!wanted.isEmpty())
-            try (Response r = fetch(HttpUrl.get(profile.guide()), false);
+            try (Response r = fetch(HttpUrl.get(profile.guide()), null);
                     InputStream input = maybeGzip(r.body().byteStream())) {
                 XmlPullParser xml = Xml.newPullParser();
                 xml.setInput(input, null);
@@ -830,9 +870,7 @@ final class PlaylistSource implements TvSource {
             }
         finishGuide(budget.rows);
         listings = budget.rows;
-        loadedGuideIds = wanted;
-        if (guideInvalidations.get() == stamp)
-            guideExpires = SystemClock.elapsedRealtime() + GUIDE_TTL_MS;
+        guideValidity.markLoaded(wanted, stamp, SystemClock.elapsedRealtime() + GUIDE_TTL_MS);
     }
 
     private static InputStream maybeGzip(InputStream stream) throws IOException {

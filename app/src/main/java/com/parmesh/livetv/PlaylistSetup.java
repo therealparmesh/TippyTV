@@ -24,7 +24,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.UUID;
-import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
 import java.util.function.Consumer;
@@ -220,7 +219,7 @@ final class PlaylistSetup {
         load(
                 R.string.reading_gist,
                 R.string.gist_read_failed,
-                () -> gistFiles(url),
+                cancel -> gistFiles(url, cancel),
                 files -> {
                     gistPage = address;
                     gistFiles = files;
@@ -240,10 +239,11 @@ final class PlaylistSetup {
                 "https://api.github.com/gists/" + id + (revision.isEmpty() ? "" : "/" + revision));
     }
 
-    private static Map<String, String> gistFiles(HttpUrl url) throws Exception {
+    private static Map<String, String> gistFiles(HttpUrl url, PlaylistSource.Cancel cancel)
+            throws Exception {
         HttpUrl apiUrl = gistApiUrl(url);
         boolean pinned = apiUrl.pathSegments().size() > 2;
-        JSONObject gist = new JSONObject(PlaylistSource.text(apiUrl, 8_000_000));
+        JSONObject gist = new JSONObject(PlaylistSource.text(apiUrl, 8_000_000, cancel));
         if (gist.optBoolean("truncated")) throw new IOException();
         JSONObject files = gist.getJSONObject("files");
         Map<String, String> result = new TreeMap<>();
@@ -321,14 +321,19 @@ final class PlaylistSetup {
         load(
                 R.string.checking_playlist,
                 xtream ? R.string.xtream_read_failed : R.string.playlist_read_failed,
-                () -> PlaylistSource.download(session),
+                cancel -> PlaylistSource.download(session, cancel),
                 channels -> {
                     activity.checkedPlaylist().set(session, channels);
                     activity.signedIn(session);
                 });
     }
 
-    private <T> void load(int title, int error, Callable<T> request, Consumer<T> success) {
+    @FunctionalInterface
+    private interface SetupTask<T> {
+        T run(PlaylistSource.Cancel cancel) throws Exception;
+    }
+
+    private <T> void load(int title, int error, SetupTask<T> request, Consumer<T> success) {
         TvDialog dialog = new TvDialog(activity, activity.getString(title));
         LinearLayout status = new LinearLayout(activity);
         status.setGravity(Gravity.CENTER_VERTICAL);
@@ -340,16 +345,17 @@ final class PlaylistSetup {
         status.addView(spinner, spinSize);
         status.addView(activity.text(activity.getString(title), 16, MainActivity.DIM));
         dialog.add(status, 12);
-        Button cancel = dialog.action(R.string.cancel, this::show);
-        dialog.add(cancel, 12);
+        Button cancelButton = dialog.action(R.string.cancel, this::show);
+        dialog.add(cancelButton, 12);
         dialog.onCancel(this::show);
-        dialog.show(cancel);
+        dialog.show(cancelButton);
+        PlaylistSource.Cancel cancel = new PlaylistSource.Cancel();
         boolean[] completed = {false};
         Future<?> task =
                 worker.submit(() -> {
                     Runnable finish;
                     try {
-                        T value = request.call();
+                        T value = request.run(cancel);
                         finish = () -> success.accept(value);
                     } catch (Exception failure) {
                         String message = formatError(error, failure);
@@ -365,8 +371,8 @@ final class PlaylistSetup {
                 });
         dialog.onDismiss(() -> {
             if (!completed[0]) {
+                cancel.cancel();
                 task.cancel(true);
-                PlaylistSource.cancelSetup();
             }
         });
     }

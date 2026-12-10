@@ -26,6 +26,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 
@@ -38,21 +41,59 @@ final class LineupCache {
     // Compressed snapshots are optional. Bound heap use on low-memory TVs.
     static final int MAX_BYTES = 25 * 1024 * 1024;
     private static final int IO_BUFFER_BYTES = 64 * 1024;
-    // AtomicFile requires per-file coordination across activity instances sharing a profile.
-    private static final ConcurrentHashMap<String, Object> LOCKS = new ConcurrentHashMap<>();
+    // AtomicFile requires per-file coordination and ownership across activity instances.
+    private static final ConcurrentHashMap<String, FileSlot> SLOTS = new ConcurrentHashMap<>();
+    private static final ExecutorService CLEANUP =
+            Executors.newSingleThreadExecutor(
+                    runnable -> {
+                        Thread thread = new Thread(runnable, "lineup-cleanup");
+                        thread.setDaemon(true);
+                        return thread;
+                    });
     private final AtomicFile file;
-    private final Object lock;
+    private final FileSlot slot;
+    private final long token;
     private volatile boolean closed;
-    private volatile boolean removed;
-    private byte[] savedDigest;
+    private volatile long deleteToken;
+    private volatile byte[] savedDigest;
+
+    static final class FileSlot {
+        private final AtomicLong epoch = new AtomicLong();
+
+        long claim() {
+            return epoch.incrementAndGet();
+        }
+
+        boolean isCurrent(long expected) {
+            return epoch.get() == expected;
+        }
+
+        boolean runIfCurrent(long expected, Runnable action) {
+            synchronized (this) {
+                if (!isCurrent(expected)) return false;
+                action.run();
+                return true;
+            }
+        }
+    }
+
+    private static FileSlot slot(String name) {
+        return SLOTS.computeIfAbsent(name, key -> new FileSlot());
+    }
 
     LineupCache(Context context, Jellyfin.Session profile) {
         String name = "lineup-v1-" + SessionStore.profileId(profile);
         file = new AtomicFile(new File(context.getCacheDir(), name));
-        lock = LOCKS.computeIfAbsent(name, key -> new Object());
+        slot = slot(name);
+        token = slot.claim();
+    }
+
+    private boolean stale() {
+        return closed || !slot.isCurrent(token);
     }
 
     List<Channels.Channel> read(TvSource source) {
+        if (stale()) return List.of();
         try (FileInputStream input = open();
                 DataInputStream raw = new DataInputStream(input)) {
             byte[] iv = new byte[12];
@@ -139,7 +180,7 @@ final class LineupCache {
     }
 
     private FileInputStream open() throws FileNotFoundException {
-        synchronized (lock) {
+        synchronized (slot) {
             return file.openRead();
         }
     }
@@ -149,7 +190,7 @@ final class LineupCache {
             throws IOException {
         data.writeInt(~channels.size());
         for (int i = 0; i < channels.size(); i++) {
-            if ((i & 255) == 0 && closed) throw new ClosedLineup();
+            if ((i & 255) == 0 && stale()) throw new ClosedLineup();
             Channels.Channel c = channels.get(i);
             data.writeUTF(c.id());
             data.writeUTF(c.name());
@@ -196,7 +237,7 @@ final class LineupCache {
     private static final class ClosedLineup extends IOException {}
 
     void write(List<Channels.Channel> channels, TvSource source) {
-        if (closed) return;
+        if (stale()) return;
         try {
             // Hash the compressed stream directly into a discarding sink to check size and skip
             // unchanged rewrites without buffering megabytes of compressed bytes in RAM.
@@ -220,13 +261,13 @@ final class LineupCache {
                                     IO_BUFFER_BYTES))) {
                 encode(channels, source, measure);
             }
-            if (closed) return;
+            if (stale()) return;
             byte[] digest = sha.digest();
             if (Arrays.equals(digest, savedDigest) && file.getBaseFile().isFile()) return;
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             cipher.init(Cipher.ENCRYPT_MODE, SessionStore.key());
-            synchronized (lock) {
-                if (closed) return;
+            synchronized (slot) {
+                if (stale()) return;
                 FileOutputStream output = file.startWrite();
                 try {
                     output.write(cipher.getIV());
@@ -258,12 +299,13 @@ final class LineupCache {
                                             IO_BUFFER_BYTES))) {
                         encode(channels, source, data);
                     }
-                    if (closed) throw new ClosedLineup();
+                    if (stale()) throw new ClosedLineup();
                     file.finishWrite(output);
                     savedDigest = digest;
                 } catch (IOException | RuntimeException failure) {
                     file.failWrite(output);
-                    if (removed) file.delete();
+                    long removal = deleteToken;
+                    if (removal != 0 && slot.isCurrent(removal)) file.delete();
                     throw failure;
                 }
             }
@@ -284,19 +326,22 @@ final class LineupCache {
     void close(boolean remove) {
         closed = true;
         if (!remove) return;
-        removed = true;
-        new Thread(this::deleteFile, "lineup-delete").start();
+        long removal = slot.claim();
+        deleteToken = removal;
+        CLEANUP.execute(() -> slot.runIfCurrent(removal, file::delete));
     }
 
-    private void deleteFile() {
-        synchronized (lock) {
-            file.delete();
-        }
+    static void remove(Context context, String profileId) {
+        String name = "lineup-v1-" + profileId;
+        FileSlot slot = slot(name);
+        long removal = slot.claim();
+        AtomicFile target = new AtomicFile(new File(context.getCacheDir(), name));
+        CLEANUP.execute(() -> slot.runIfCurrent(removal, target::delete));
     }
 
     void clear() {
-        synchronized (lock) {
-            if (!closed) file.delete();
+        synchronized (slot) {
+            if (!stale()) file.delete();
         }
     }
 }

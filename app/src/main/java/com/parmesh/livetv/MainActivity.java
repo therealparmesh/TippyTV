@@ -56,7 +56,6 @@ import androidx.recyclerview.widget.RecyclerView;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
-import java.io.File;
 import java.io.FileDescriptor;
 import java.io.IOException;
 import java.io.InputStream;
@@ -149,8 +148,9 @@ public final class MainActivity extends ComponentActivity {
     private boolean guideBusy;
     private boolean fullscreen;
     private boolean foreground;
-    private boolean destroyed;
+    private volatile boolean destroyed;
     private boolean signingOut;
+    private volatile int accountGeneration;
     private volatile int visibleGeneration;
     private int focusedPosition;
     private boolean resetSelection;
@@ -506,17 +506,21 @@ public final class MainActivity extends ComponentActivity {
         dismissDialogs();
         if (signIn != null) signIn.cancel();
         signIn = null;
+        int generation = ++accountGeneration;
         accounts.execute(() -> {
             boolean persisted;
             try {
-                store.save(session);
-                persisted = true;
+                persisted =
+                        store.save(session, () -> !destroyed && accountGeneration == generation);
             } catch (Exception failure) {
                 persisted = false;
             }
             boolean saved = persisted;
             ui.post(() -> {
-                if (destroyed) return;
+                if (destroyed || accountGeneration != generation) {
+                    if (session.direct()) checkedPlaylist().take(session);
+                    return;
+                }
                 if (!saved) {
                     if (session.direct()) checkedPlaylist().take(session);
                     if (api == null || getIntent().getBooleanExtra("addAccount", false))
@@ -1037,7 +1041,7 @@ public final class MainActivity extends ComponentActivity {
                     }
                     publishCatalog(server, generation, favoriteBaseline, snapshot, done, null);
                     if (done) {
-                        saved.write(snapshot, server);
+                        if (catalogGeneration == generation) saved.write(snapshot, server);
                         return;
                     }
                 }
@@ -2196,16 +2200,20 @@ public final class MainActivity extends ComponentActivity {
                             current ? getString(R.string.current_profile, label) : label,
                             () -> {
                                 if (current) return;
+                                int generation = ++accountGeneration;
                                 accounts.execute(() -> {
                                     boolean ok = store.readById(id) != null;
                                     ui.post(() -> {
-                                        if (destroyed) return;
+                                        if (destroyed || accountGeneration != generation) return;
                                         if (!ok) {
                                             confirmRemoveUnreadableProfile(id, label);
                                             return;
                                         }
+                                        if (!store.activate(id)) {
+                                            toast(getString(R.string.profile_removed));
+                                            return;
+                                        }
                                         ++catalogGeneration;
-                                        store.activate(id);
                                         getIntent().removeExtra("addAccount");
                                         recreate();
                                     });
@@ -2243,9 +2251,9 @@ public final class MainActivity extends ComponentActivity {
                 dialog.action(
                         R.string.remove_profile,
                         () -> {
+                            ++accountGeneration;
                             store.removeId(id);
-                            accounts.execute(
-                                    () -> new File(getCacheDir(), "lineup-v1-" + id).delete());
+                            LineupCache.remove(this, id);
                             if (api == null && signIn != null)
                                 signIn.sources(getString(R.string.profile_removed), false, false);
                             else toast(getString(R.string.profile_removed));
@@ -2410,6 +2418,7 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private void signOut(boolean revoke) {
+        int generation = ++accountGeneration;
         ++catalogGeneration;
         ++visibleGeneration;
         ui.removeCallbacks(loadingRefresh);
@@ -2440,7 +2449,8 @@ public final class MainActivity extends ComponentActivity {
                             String result = message;
                             ui.post(() -> {
                                 signingOut = false;
-                                if (!destroyed && api == null) showLogin(result);
+                                if (!destroyed && api == null && accountGeneration == generation)
+                                    showLogin(result);
                             });
                         }
                         : null);
@@ -2474,6 +2484,7 @@ public final class MainActivity extends ComponentActivity {
         noGuideUntil = guideCheckedUntil = guideBackoffUntil = 0;
         epg.clear();
         lineupCache.close(true);
+        lineupCache = null;
         store.clear(profile);
         int pending = profile.direct() ? R.string.removing_profile : R.string.signing_out;
         showLogin(getString(revoke ? pending : R.string.sign_in_expired));
@@ -2537,7 +2548,9 @@ public final class MainActivity extends ComponentActivity {
     @Override
     protected void onDestroy() {
         destroyed = true;
+        ++accountGeneration;
         dismissDialogs();
+        phone.close();
         if (lineupCache != null) lineupCache.close(false);
         ui.removeCallbacks(loadingRefresh);
         ++catalogGeneration;

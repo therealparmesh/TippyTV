@@ -6,7 +6,10 @@ import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
+import okhttp3.Call;
 import okhttp3.HttpUrl;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
 
 import org.junit.Test;
 
@@ -15,6 +18,9 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 public class PlaylistSourceTest {
     private static final HttpUrl BASE = HttpUrl.get("https://example.com/group/list");
@@ -245,5 +251,78 @@ public class PlaylistSourceTest {
                 () ->
                         PlaylistSetup.gistApiUrl(
                                 HttpUrl.get("https://gist.github.com/user/not-hex")));
+    }
+
+    @Test
+    public void cancelTokensAreIsolatedAndPreservePreAttachCancellation() throws Exception {
+        OkHttpClient client = new OkHttpClient();
+        var first = new PlaylistSource.Cancel();
+        var second = new PlaylistSource.Cancel();
+        Call callA = client.newCall(new Request.Builder().url(BASE).build());
+        Call callB = client.newCall(new Request.Builder().url(BASE).build());
+
+        // Pre-attach cancellation rejects immediately and cancels the call.
+        first.cancel();
+        assertThrows(IOException.class, () -> first.attach(callA));
+        assertTrue(callA.isCanceled());
+
+        // Cancelling or clearing first never affects second's attached call.
+        second.attach(callB);
+        first.clear();
+        first.cancel();
+        assertFalse(callB.isCanceled());
+        assertFalse(second.isCanceled());
+
+        // Cancelling second cancels callB cleanly.
+        second.cancel();
+        assertTrue(callB.isCanceled());
+        assertTrue(second.isCanceled());
+    }
+
+    @Test
+    public void guideInvalidationDuringLoadAlwaysForcesReload() throws Exception {
+        var validity = new PlaylistSource.GuideValidity();
+        Set<String> ids = Set.of("ch1");
+        Object lock = new Object();
+
+        // Initial load marks guide fresh until t=1000.
+        synchronized (lock) {
+            int stamp = validity.stamp();
+            assertFalse(validity.fresh(ids, stamp, 100));
+            validity.markLoaded(ids, stamp, 1_000);
+            assertTrue(validity.fresh(ids, validity.stamp(), 500));
+        }
+
+        // Start a second load, then invalidate from another thread right before markLoaded().
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch invalidated = new CountDownLatch(1);
+        CountDownLatch finished = new CountDownLatch(1);
+
+        Thread loader =
+                new Thread(
+                        () -> {
+                            synchronized (lock) {
+                                int stamp = validity.stamp();
+                                validity.reset();
+                                entered.countDown();
+                                try {
+                                    assertTrue(invalidated.await(5, TimeUnit.SECONDS));
+                                } catch (InterruptedException e) {
+                                    Thread.currentThread().interrupt();
+                                }
+                                // Even though markLoaded sets a future expiry, stamp is stale.
+                                validity.markLoaded(ids, stamp, 5_000);
+                            }
+                            finished.countDown();
+                        });
+        loader.start();
+        assertTrue(entered.await(5, TimeUnit.SECONDS));
+        validity.invalidate();
+        invalidated.countDown();
+        assertTrue(finished.await(5, TimeUnit.SECONDS));
+
+        synchronized (lock) {
+            assertFalse(validity.fresh(ids, validity.stamp(), 600));
+        }
     }
 }

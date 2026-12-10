@@ -34,7 +34,7 @@ import java.nio.charset.StandardCharsets;
 /** One local HTTPS process per visible pairing dialog. Closing the dialog revokes the QR. */
 final class PhoneSetup {
     private final MainActivity activity;
-    private TvDialog dialog;
+    private volatile TvDialog dialog;
     private Process process;
     private ConnectivityManager.NetworkCallback networkWatch;
     private boolean awaitingLocalNetwork;

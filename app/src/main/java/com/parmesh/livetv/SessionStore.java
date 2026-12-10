@@ -16,6 +16,7 @@ import java.security.KeyStore;
 import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.BooleanSupplier;
 import java.util.stream.Collectors;
 
 import javax.crypto.Cipher;
@@ -25,20 +26,28 @@ import javax.crypto.spec.GCMParameterSpec;
 
 final class SessionStore {
     private static final String KEY = "jellyfin-live-session";
+    // SharedPreferences("session") is process-wide; coordinate mutations across activity instances.
+    private static final Object LOCK = new Object();
     private static volatile SecretKey cachedKey;
     private final SharedPreferences prefs;
 
     SessionStore(Context context) {
-        prefs = context.getSharedPreferences("session", Context.MODE_PRIVATE);
+        this(context.getSharedPreferences("session", Context.MODE_PRIVATE));
+    }
+
+    SessionStore(SharedPreferences prefs) {
+        this.prefs = prefs;
     }
 
     String device() {
-        String device = prefs.getString("device", null);
-        if (device == null) {
-            device = UUID.randomUUID().toString();
-            prefs.edit().putString("device", device).apply();
+        synchronized (LOCK) {
+            String device = prefs.getString("device", null);
+            if (device == null) {
+                device = UUID.randomUUID().toString();
+                prefs.edit().putString("device", device).apply();
+            }
+            return device;
         }
-        return device;
     }
 
     String address() {
@@ -57,7 +66,14 @@ final class SessionStore {
                             decrypt(prefs.getString("iv", ""), token),
                             prefs.getString("user", ""),
                             device());
-            save(legacy);
+            if (!save(
+                    legacy,
+                    () ->
+                            prefs.getString("active", null) == null
+                                    && prefs.getString("token", null) != null)) {
+                String current = prefs.getString("active", null);
+                return current != null ? readById(current) : null;
+            }
             return legacy;
         } catch (Exception unreadable) {
             return null;
@@ -122,8 +138,12 @@ final class SessionStore {
         return prefs.getString("active", "");
     }
 
-    void activate(String id) {
-        prefs.edit().putString("active", id).apply();
+    boolean activate(String id) {
+        synchronized (LOCK) {
+            if (!prefs.contains("profile." + id)) return false;
+            prefs.edit().putString("active", id).apply();
+            return true;
+        }
     }
 
     static String profileId(Jellyfin.Session session) {
@@ -133,6 +153,10 @@ final class SessionStore {
     }
 
     void save(Jellyfin.Session session) throws Exception {
+        save(session, () -> true);
+    }
+
+    boolean save(Jellyfin.Session session, BooleanSupplier stillValid) throws Exception {
         String id = profileId(session);
         JSONArray a =
                 new JSONArray()
@@ -152,28 +176,44 @@ final class SessionStore {
                         + Base64.encodeToString(
                                 cipher.doFinal(a.toString().getBytes(StandardCharsets.UTF_8)),
                                 Base64.NO_WRAP);
-        synchronized (this) {
+        return saveBlob(id, blob, session.label(), session.server(), session.direct(), stillValid);
+    }
+
+    boolean saveBlob(
+            String id,
+            String blob,
+            String label,
+            String server,
+            boolean direct,
+            BooleanSupplier stillValid)
+            throws IOException {
+        synchronized (LOCK) {
+            if (!stillValid.getAsBoolean()) return false;
             SharedPreferences.Editor edit =
                     prefs.edit()
                             .putString("profile." + id, blob)
-                            .putString("label." + id, session.label())
+                            .putString("label." + id, label)
                             .putString("active", id)
                             .remove("token")
                             .remove("user")
                             .remove("iv");
-            if (!session.direct()) edit.putString("server", session.server());
+            if (!direct) edit.putString("server", server);
             if (!edit.commit()) throw new IOException("Could not save profile.");
+            return true;
         }
     }
 
-    synchronized void clear(Jellyfin.Session session) {
+    void clear(Jellyfin.Session session) {
         removeId(profileId(session));
     }
 
-    synchronized void removeId(String id) {
-        SharedPreferences.Editor edit = prefs.edit().remove("profile." + id).remove("label." + id);
-        if (id.equals(activeId())) edit.remove("active");
-        edit.apply();
+    void removeId(String id) {
+        synchronized (LOCK) {
+            SharedPreferences.Editor edit =
+                    prefs.edit().remove("profile." + id).remove("label." + id);
+            if (id.equals(activeId())) edit.remove("active");
+            edit.apply();
+        }
     }
 
     static SecretKey key() throws Exception {
