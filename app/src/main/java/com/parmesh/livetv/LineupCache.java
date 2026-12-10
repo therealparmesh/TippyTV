@@ -54,7 +54,6 @@ final class LineupCache {
     private final FileSlot slot;
     private final long token;
     private volatile boolean closed;
-    private volatile long deleteToken;
     private volatile byte[] savedDigest;
 
     static final class FileSlot {
@@ -304,13 +303,11 @@ final class LineupCache {
                     savedDigest = digest;
                 } catch (IOException | RuntimeException failure) {
                     file.failWrite(output);
-                    long removal = deleteToken;
-                    if (removal != 0 && slot.isCurrent(removal)) file.delete();
                     throw failure;
                 }
             }
         } catch (ClosedLineup ignored) {
-            // Activity closed or profile removed mid-write; cleanup already queued.
+            // A closed or superseded cache no longer owns this write.
         } catch (OversizedLineup oversized) {
             clear();
         } catch (Exception | OutOfMemoryError unavailable) {
@@ -325,10 +322,7 @@ final class LineupCache {
 
     void close(boolean remove) {
         closed = true;
-        if (!remove) return;
-        long removal = slot.claim();
-        deleteToken = removal;
-        CLEANUP.execute(() -> slot.runIfCurrent(removal, file::delete));
+        if (remove) CLEANUP.execute(() -> slot.runIfCurrent(token, file::delete));
     }
 
     static void remove(Context context, String profileId) {

@@ -121,7 +121,7 @@ final class SessionStore {
 
     /** Profiles and playlist favorites for a phone backup. The active profile goes last. */
     JSONArray backup(Context context) throws JSONException, IOException {
-        List<String> ids = new ArrayList<>(ids());
+        List<String> ids = ids();
         String active = activeId();
         if (ids.remove(active)) ids.add(active);
         JSONArray profiles = new JSONArray();
@@ -302,8 +302,11 @@ final class SessionStore {
         if (!direct) edit.putString("server", server);
     }
 
-    void clear(Jellyfin.Session session) {
-        removeId(profileId(session));
+    void clear(Context context, Jellyfin.Session session) {
+        synchronized (LOCK) {
+            if (session.direct()) PlaylistSource.favorites(context, session).edit().clear().apply();
+            removeId(profileId(session));
+        }
     }
 
     void removeId(String id) {

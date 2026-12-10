@@ -17,7 +17,7 @@ import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.BooleanSupplier;
+import java.util.function.LongPredicate;
 
 final class Playback {
     private static final long STATUS_POLL_MS = 500;
@@ -59,7 +59,7 @@ final class Playback {
     private final Context context;
     private final Runnable swapped;
     private final AudioManager audio;
-    private final AudioFocusRequestCompat audioFocus;
+    private AudioFocusRequestCompat audioFocus;
     private final AudioFocusState focus;
     private boolean fullscreen;
     private boolean destroyed;
@@ -76,15 +76,16 @@ final class Playback {
             UNDUCK
         }
 
-        private final BooleanSupplier requestFocus;
+        private final LongPredicate requestFocus;
         private final Runnable abandonFocus;
+        private long generation;
         private boolean requested;
         private boolean hasFocus;
         private boolean ducked;
         private boolean resumeOnGain;
         private boolean destroyed;
 
-        AudioFocusState(BooleanSupplier requestFocus, Runnable abandonFocus) {
+        AudioFocusState(LongPredicate requestFocus, Runnable abandonFocus) {
             this.requestFocus = requestFocus;
             this.abandonFocus = abandonFocus;
         }
@@ -100,7 +101,7 @@ final class Playback {
         boolean ensure() {
             if (destroyed) return false;
             if (hasFocus) return true;
-            boolean granted = requestFocus.getAsBoolean();
+            boolean granted = requestFocus.test(generation);
             if (granted) {
                 requested = true;
                 hasFocus = true;
@@ -110,6 +111,8 @@ final class Playback {
         }
 
         void abandon() {
+            if (!requested) return;
+            generation++;
             requested = false;
             hasFocus = false;
             ducked = false;
@@ -125,8 +128,8 @@ final class Playback {
             resumeOnGain = false;
         }
 
-        Action onChange(int change, boolean currentlyPlaying) {
-            if (destroyed || !requested) return Action.NONE;
+        Action onChange(long request, int change, boolean currentlyPlaying) {
+            if (destroyed || !requested || request != generation) return Action.NONE;
             if (change == AudioManager.AUDIOFOCUS_GAIN) {
                 hasFocus = true;
                 ducked = false;
@@ -191,29 +194,38 @@ final class Playback {
         this.context = context.getApplicationContext();
         this.swapped = swapped;
         audio = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
-        audioFocus =
-                new AudioFocusRequestCompat.Builder(AudioManagerCompat.AUDIOFOCUS_GAIN)
-                        .setAudioAttributes(
-                                new AudioAttributesCompat.Builder()
-                                        .setUsage(AudioAttributesCompat.USAGE_MEDIA)
-                                        .setContentType(AudioAttributesCompat.CONTENT_TYPE_MOVIE)
-                                        .build())
-                        .setOnAudioFocusChangeListener(this::audioFocusChanged)
-                        .build();
-        focus =
-                new AudioFocusState(
-                        () ->
-                                AudioManagerCompat.requestAudioFocus(audio, audioFocus)
-                                        == AudioManager.AUDIOFOCUS_REQUEST_GRANTED,
-                        () -> AudioManagerCompat.abandonAudioFocusRequest(audio, audioFocus));
+        focus = new AudioFocusState(this::requestFocus, this::releaseFocus);
         primary = new Slot(mainView);
         secondary = new Slot(insetView);
         this.changed = changed;
     }
 
-    private void audioFocusChanged(int change) {
+    private boolean requestFocus(long generation) {
+        if (audioFocus == null) {
+            audioFocus =
+                    new AudioFocusRequestCompat.Builder(AudioManagerCompat.AUDIOFOCUS_GAIN)
+                            .setAudioAttributes(
+                                    new AudioAttributesCompat.Builder()
+                                            .setUsage(AudioAttributesCompat.USAGE_MEDIA)
+                                            .setContentType(
+                                                    AudioAttributesCompat.CONTENT_TYPE_MOVIE)
+                                            .build())
+                            .setOnAudioFocusChangeListener(
+                                    change -> audioFocusChanged(generation, change))
+                            .build();
+        }
+        return AudioManagerCompat.requestAudioFocus(audio, audioFocus)
+                == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
+    }
+
+    private void releaseFocus() {
+        AudioManagerCompat.abandonAudioFocusRequest(audio, audioFocus);
+        audioFocus = null;
+    }
+
+    private void audioFocusChanged(long generation, int change) {
         if (destroyed) return;
-        switch (focus.onChange(change, primary.playWhenReady)) {
+        switch (focus.onChange(generation, change, primary.playWhenReady)) {
             case RESUME -> {
                 setPlaying(true);
                 configure(primary);
@@ -230,14 +242,6 @@ final class Playback {
             }
             case NONE -> {}
         }
-    }
-
-    private boolean ensureAudioFocus() {
-        return focus.ensure();
-    }
-
-    private void abandonAudioFocus() {
-        focus.abandon();
     }
 
     void setFullscreen(boolean fullscreen) {
@@ -303,7 +307,7 @@ final class Playback {
     void setPlaying(boolean playing) {
         if (destroyed || !canPause()) return;
         focus.clearResume();
-        if (playing && !ensureAudioFocus()) return;
+        if (playing && !focus.ensure()) return;
         boolean wasPlaying = primary.playWhenReady;
         primary.playWhenReady = playing;
         if (playing && !wasPlaying && primary.player != null) {
@@ -314,7 +318,7 @@ final class Playback {
             updateRecovery(primary);
             changed.run();
         }
-        if (!playing) abandonAudioFocus();
+        if (!playing) focus.abandon();
     }
 
     boolean hasVideo() {
@@ -423,48 +427,51 @@ final class Playback {
                 recovering ? Status.RECONNECTING : fallback ? Status.COMPATIBLE : Status.TUNING;
         changed.run();
         boolean small = slot == secondary;
-        slot.tuner.execute(() -> {
-            if (slot.generation != generation) return;
-            Jellyfin.Stream opened;
-            try {
-                opened = api.open(channel, fallback, small, refreshSource);
-            } catch (Exception error) {
-                ui.post(() -> {
+        slot.tuner.execute(
+                () -> {
                     if (slot.generation != generation) return;
-                    if (!fallback && error instanceof Jellyfin.NoCompatibleStream) {
-                        request(slot, api, channel, true, recovering);
-                    } else if (recovering
-                            && error instanceof IOException
-                            && !(error instanceof Jellyfin.NoCompatibleStream)
-                            && (!(error instanceof Jellyfin.HttpFailure http)
-                                    || http.status == 408
-                                    || http.status == 429
-                                    || http.status >= 500)) {
-                        reconnectLater(slot, MAX_RETRY_MS);
-                    } else {
-                        slot.status = Status.TUNE_FAILED;
-                        if (slot == primary) abandonAudioFocus();
-                        changed.run();
+                    Jellyfin.Stream opened;
+                    try {
+                        opened = api.open(channel, fallback, small, refreshSource);
+                    } catch (Exception error) {
+                        ui.post(
+                                () -> {
+                                    if (slot.generation != generation) return;
+                                    if (!fallback && error instanceof Jellyfin.NoCompatibleStream) {
+                                        request(slot, api, channel, true, recovering);
+                                    } else if (recovering
+                                            && error instanceof IOException
+                                            && !(error instanceof Jellyfin.NoCompatibleStream)
+                                            && (!(error instanceof Jellyfin.HttpFailure http)
+                                                    || http.status == 408
+                                                    || http.status == 429
+                                                    || http.status >= 500)) {
+                                        reconnectLater(slot, MAX_RETRY_MS);
+                                    } else {
+                                        slot.status = Status.TUNE_FAILED;
+                                        if (slot == primary) focus.abandon();
+                                        changed.run();
+                                    }
+                                });
+                        return;
                     }
+                    if (slot.generation != generation) {
+                        api.close(opened);
+                        return;
+                    }
+                    ui.post(
+                            () -> {
+                                if (slot.generation != generation) {
+                                    slot.tuner.execute(() -> api.close(opened));
+                                    return;
+                                }
+                                try {
+                                    start(slot, opened, generation);
+                                } catch (RuntimeException error) {
+                                    streamFailed(slot);
+                                }
+                            });
                 });
-                return;
-            }
-            if (slot.generation != generation) {
-                api.close(opened);
-                return;
-            }
-            ui.post(() -> {
-                if (slot.generation != generation) {
-                    slot.tuner.execute(() -> api.close(opened));
-                    return;
-                }
-                try {
-                    start(slot, opened, generation);
-                } catch (RuntimeException error) {
-                    streamFailed(slot);
-                }
-            });
-        });
     }
 
     private void start(Slot slot, Jellyfin.Stream stream, long generation) {
@@ -505,8 +512,7 @@ final class Playback {
     private void monitor(Slot slot, MpvPlayer opened, long generation, boolean compatible) {
         MpvView surface = slot.surface;
         if (slot.generation != generation) return;
-        if (slot == primary && slot.playWhenReady && !ensureAudioFocus())
-            slot.playWhenReady = false;
+        if (slot == primary && slot.playWhenReady && !focus.ensure()) slot.playWhenReady = false;
         long firstFrame = surface.frames;
         configure(slot);
         opened.setPaused(!slot.playWhenReady);
@@ -621,7 +627,7 @@ final class Playback {
         ++slot.generation;
         detach(slot);
         slot.status = Status.STREAM_FAILED;
-        if (slot == primary) abandonAudioFocus();
+        if (slot == primary) focus.abandon();
         changed.run();
     }
 
@@ -651,9 +657,9 @@ final class Playback {
         configure(secondary);
         swapped.run();
         if (primary.active() && primary.playWhenReady) {
-            if (!ensureAudioFocus()) setPlaying(false);
+            if (!focus.ensure()) setPlaying(false);
         } else {
-            abandonAudioFocus();
+            focus.abandon();
         }
         configure(primary);
         changed.run();
@@ -698,7 +704,7 @@ final class Playback {
         if (destroyed) return;
         stop(primary);
         stop(secondary);
-        abandonAudioFocus();
+        focus.abandon();
         changed.run();
     }
 
@@ -709,7 +715,7 @@ final class Playback {
         if (primary.channel != null) changed.run();
         else if (secondary.channel != null) swap();
         else {
-            abandonAudioFocus();
+            focus.abandon();
             changed.run();
         }
     }

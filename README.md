@@ -37,7 +37,7 @@ The TV hosts the HTTPS form and keeps its certificate keys locally. First-time s
 
 Choose **Profile → Back up profiles → Continue**, then scan the QR code. Set a 4–8 digit PIN and choose **Download backup** to save your profiles, sign-ins, and Xtream and playlist favorites to a file on your phone. The PIN keeps casual viewers out of the file, so store it somewhere private. Choose **Skip PIN** to save the file without one.
 
-To restore on any TV, choose **Set up with your phone**, then choose **Restore a backup** on the phone and pick the file. Enter the PIN if prompted. Matching profiles are updated, favorites are merged, and the profile that was active at backup opens. The TV downloads its channel lineup and guide from the source.
+To restore, choose **Set up with your phone** on the TV’s first screen or under **Profile → Switch profile**, then choose **Restore a backup** on the phone and pick the file. Enter the PIN if prompted. Matching profiles are updated, favorites are merged, and the profile that was active at backup opens. A fresh TV downloads its channel lineup and guide from the source.
 
 ## Watch live TV
 

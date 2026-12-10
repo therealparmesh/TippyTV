@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -46,9 +47,9 @@ func TestSingleUse(t *testing.T) {
 	}
 }
 
-// A backup restores only with its PIN, and a wrong PIN leaves the page open to try again.
+// Protected backups can be retried after a wrong PIN. Both formats preserve the profile.
 func TestBackupRestore(t *testing.T) {
-	const profiles = `[{"profile":["","","user","Home","https://provider.example/get.php","",""],"favorites":{}}]`
+	const profiles = `[{"profile":["","","f117f990-0578-4e12-a7dd-66da96c9ff5c","Home","https://provider.example/channels.m3u","","",false],"favorites":{"one":"Channel One"}}]`
 	backup := make(chan submission, 1)
 	h := setupHandler(testOrigin, "test-key", []byte(profiles), backup)
 	if post(h, testOrigin, "test-key", `{"method":"backup","pin":"12"}`).Code != 400 || post(h, testOrigin, "test-key", `{"method":"restore"}`).Code != 400 {
@@ -73,8 +74,8 @@ func TestBackupRestore(t *testing.T) {
 	if restore(h, protected.Body.Bytes(), "") != 400 || restore(h, protected.Body.Bytes(), "1357") != 400 || restore(h, []byte(`{"tippytv":1,"profiles":[]}`), "") != 400 {
 		t.Fatal("restored without a valid backup and PIN")
 	}
-	if restore(h, protected.Body.Bytes(), "2468") != 204 || restore(h, plain, "") != 410 {
-		t.Fatal("expected one restore")
+	if restore(h, protected.Body.Bytes(), "2468") != 204 {
+		t.Fatal("could not restore protected backup")
 	}
 	if form := <-result; form.Method != "restore" || form.PIN != "" || form.Backup != nil || string(form.Profiles) != profiles {
 		t.Fatal("restored the wrong profiles", form)
@@ -83,5 +84,22 @@ func TestBackupRestore(t *testing.T) {
 	if restore(h, plain, "") != 204 || string((<-result).Profiles) != profiles {
 		t.Fatal("plain backup did not round trip")
 	}
+}
 
+// A dropped transfer may be retried using the same pairing code.
+type interruptedDownload struct{ *httptest.ResponseRecorder }
+
+func (interruptedDownload) FlushError() error { return io.ErrClosedPipe }
+
+func TestInterruptedBackup(t *testing.T) {
+	result := make(chan submission, 1)
+	handler := setupHandler(testOrigin, "test-key", []byte(`[{}]`), result)
+	req := httptest.NewRequest(http.MethodPost, testOrigin+"/finish", strings.NewReader(`{"method":"backup"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", testOrigin)
+	req.Header.Set("Authorization", "Bearer test-key")
+	handler.ServeHTTP(interruptedDownload{httptest.NewRecorder()}, req)
+	if len(result) != 0 || post(handler, testOrigin, "test-key", `{"method":"backup"}`).Code != 200 || len(result) != 1 {
+		t.Fatal("interrupted download consumed the session")
+	}
 }

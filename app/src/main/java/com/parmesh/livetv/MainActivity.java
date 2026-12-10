@@ -2171,7 +2171,7 @@ public final class MainActivity extends ComponentActivity {
         String method = form.optString("method");
         if (method.equals("cancel")) return;
         if (method.equals("backup")) {
-            toast(getString(R.string.backup_saved));
+            toast(getString(R.string.backup_sent));
             return;
         }
         if (method.equals("restore")) {
@@ -2448,18 +2448,14 @@ public final class MainActivity extends ComponentActivity {
         ui.removeCallbacks(guideRefresh);
         ui.removeCallbacks(hideWatchControls);
         TvSource server = api;
-        signingOut = revoke;
+        signingOut = revoke && server instanceof Jellyfin;
         player.destroy(
-                revoke
+                revoke && server instanceof Jellyfin jellyfin
                         ? () -> {
                             String message;
                             try {
-                                server.logout();
-                                message =
-                                        getString(
-                                                server instanceof PlaylistSource
-                                                        ? R.string.profile_removed
-                                                        : R.string.signed_out);
+                                jellyfin.logout();
+                                message = getString(R.string.signed_out);
                             } catch (IOException failure) {
                                 message =
                                         getString(
@@ -2469,11 +2465,14 @@ public final class MainActivity extends ComponentActivity {
                                                         : R.string.signed_out_locally);
                             }
                             String result = message;
-                            ui.post(() -> {
-                                signingOut = false;
-                                if (!destroyed && api == null && accountGeneration == generation)
-                                    showLogin(result);
-                            });
+                            ui.post(
+                                    () -> {
+                                        if (destroyed
+                                                || api != null
+                                                || accountGeneration != generation) return;
+                                        signingOut = false;
+                                        showLogin(result);
+                                    });
                         }
                         : null);
         releaseMediaSession();
@@ -2507,8 +2506,8 @@ public final class MainActivity extends ComponentActivity {
         epg.clear();
         lineupCache.close(true);
         lineupCache = null;
-        store.clear(profile);
-        int pending = profile.direct() ? R.string.removing_profile : R.string.signing_out;
+        store.clear(this, profile);
+        int pending = profile.direct() ? R.string.profile_removed : R.string.signing_out;
         showLogin(getString(revoke ? pending : R.string.sign_in_expired));
     }
 

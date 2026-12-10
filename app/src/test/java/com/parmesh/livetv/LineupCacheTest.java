@@ -11,45 +11,13 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 public class LineupCacheTest {
     @Test
-    public void staleDeleteCannotRemoveFileAfterNewOwnerClaimsSlot() throws Exception {
+    public void staleDeleteCannotRemoveFileAfterNewOwnerClaimsSlot() {
         var slot = new LineupCache.FileSlot();
-        long firstOwner = slot.claim();
-        long deleteToken = slot.claim();
-        assertFalse(slot.isCurrent(firstOwner));
-
-        CountDownLatch newOwnerClaimed = new CountDownLatch(1);
-        CountDownLatch deleteFinished = new CountDownLatch(1);
-        AtomicBoolean filePresent = new AtomicBoolean(false);
-        AtomicBoolean staleDeleteRan = new AtomicBoolean(false);
-
-        Thread staleCleanup =
-                new Thread(
-                        () -> {
-                            try {
-                                assertTrue(newOwnerClaimed.await(5, TimeUnit.SECONDS));
-                                boolean ran =
-                                        slot.runIfCurrent(
-                                                deleteToken,
-                                                () -> {
-                                                    staleDeleteRan.set(true);
-                                                    filePresent.set(false);
-                                                });
-                                assertFalse(ran);
-                            } catch (InterruptedException e) {
-                                Thread.currentThread().interrupt();
-                            } finally {
-                                deleteFinished.countDown();
-                            }
-                        });
-        staleCleanup.start();
-
-        // A recreated activity signs back into the same profile before staleCleanup acquires slot.
-        long secondOwner = slot.claim();
-        assertTrue(slot.runIfCurrent(secondOwner, () -> filePresent.set(true)));
-        newOwnerClaimed.countDown();
-
-        assertTrue(deleteFinished.await(5, TimeUnit.SECONDS));
-        assertFalse(staleDeleteRan.get());
+        long oldOwner = slot.claim();
+        long current = slot.claim();
+        AtomicBoolean filePresent = new AtomicBoolean(true);
+        assertFalse(slot.runIfCurrent(oldOwner, () -> filePresent.set(false)));
+        assertTrue(slot.isCurrent(current));
         assertTrue(filePresent.get());
     }
 

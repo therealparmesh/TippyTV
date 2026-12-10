@@ -1,4 +1,4 @@
-// The Android activity owns this process. Only its private stdout pipe carries the submission.
+// The Android activity supplies backup data on stdin and receives the result on stdout.
 package main
 
 import (
@@ -212,7 +212,14 @@ func setupHandler(origin, token string, profiles []byte, result chan<- submissio
 		}
 		if file != nil {
 			w.Header().Set("Content-Type", "application/json")
-			w.Write(file)
+			if _, err := w.Write(file); err != nil {
+				used.Store(false)
+				return
+			}
+			if err := http.NewResponseController(w).Flush(); err != nil {
+				used.Store(false)
+				return
+			}
 		} else {
 			w.WriteHeader(http.StatusNoContent)
 		}

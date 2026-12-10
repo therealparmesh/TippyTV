@@ -12,8 +12,6 @@ interface TvSource {
 
     Page channels(int start) throws IOException;
 
-    void logout() throws IOException;
-
     void favorite(Channels.Channel channel, boolean value) throws IOException;
 
     boolean hasGuide(long time, int hours) throws IOException;

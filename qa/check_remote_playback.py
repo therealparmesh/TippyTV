@@ -902,9 +902,9 @@ try:
     request("/qa/playlist_eof", {})
     generation = playlist_generation(after=generation)
     request("/qa/playlist_eof", {})
-    playlist_generation("RETRY_WAIT", after=generation - 1)
+    waiting = playlist_generation("RETRY_WAIT", after=generation)
     wait_started = time.monotonic()
-    generation = playlist_generation(None, after=generation)
+    generation = playlist_generation(None, after=waiting)
     assert time.monotonic() - wait_started >= 4, (
         "A brief recovery reset the retry delay"
     )

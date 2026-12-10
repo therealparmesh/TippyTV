@@ -333,7 +333,7 @@ final class Jellyfin implements TvSource {
                 null);
     }
 
-    public void logout() throws IOException {
+    void logout() throws IOException {
         request(url("Sessions/Logout").build(), "POST", null);
     }
 

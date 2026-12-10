@@ -18,8 +18,11 @@ main {
   max-width: 26rem;
   margin: auto;
 }
+a,
 header {
   color: var(--darcula-accent);
+}
+header {
   font-weight: 700;
 }
 h1 {

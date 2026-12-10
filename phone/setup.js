@@ -1,7 +1,6 @@
 "use strict";
 const byId = (id) => document.getElementById(id);
 const token = location.hash.slice(1);
-// The TV opens /backup to save its profiles to this phone.
 const backup = location.pathname === "/backup";
 history.replaceState(null, "", location.pathname);
 const form = byId("setup");
@@ -72,9 +71,12 @@ function finish(message) {
   byId("message").textContent = message;
 }
 function download(file) {
+  finish("Your backup is ready.");
   const link = document.createElement("a");
   link.href = URL.createObjectURL(file);
   link.download = `tippytv-profiles-${new Date().toISOString().slice(0, 10)}.json`;
+  link.textContent = "Download backup";
+  form.append(link);
   link.click();
 }
 let pending = false;
@@ -135,7 +137,6 @@ async function send(cancel) {
       );
     else if (response.ok && backup) {
       download(await response.blob());
-      finish("Backup saved to this phone. You can close this page.");
     } else if (response.ok)
       finish("Continue on your TV. You can close this page.");
     else if (response.status === 413)
@@ -147,7 +148,10 @@ async function send(cancel) {
           : "Check the required fields and try again.";
     else finish("Scan a new code on your TV to start again.");
   } catch {
-    finish("Check your TV. If setup did not continue, scan a new code.");
+    if (backup && !cancel)
+      byId("message").textContent =
+        "Download interrupted. Try again or scan a new code.";
+    else finish("Check your TV. If setup did not continue, scan a new code.");
   } finally {
     pending = false;
   }

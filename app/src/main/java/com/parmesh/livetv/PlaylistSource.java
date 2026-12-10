@@ -2,7 +2,6 @@ package com.parmesh.livetv;
 
 import android.content.Context;
 import android.content.SharedPreferences;
-import android.os.Build;
 import android.os.SystemClock;
 import android.util.JsonReader;
 import android.util.Xml;
@@ -77,7 +76,6 @@ final class PlaylistSource implements TvSource {
                     Pattern.CASE_INSENSITIVE);
     private static final DateTimeFormatter STAMP =
             DateTimeFormatter.ofPattern("yyyyMMddHHmmss", Locale.ROOT);
-    private final Context context;
     private final Jellyfin.Session profile;
     private final SharedPreferences stars;
 
@@ -182,19 +180,14 @@ final class PlaylistSource implements TvSource {
     private Map<String, Entry> initial;
 
     PlaylistSource(Context context, Jellyfin.Session profile, Map<String, Entry> initial) {
-        this.context = context.getApplicationContext();
         this.initial = initial;
         this.profile = profile;
-        stars = favorites(this.context, profile);
+        stars = favorites(context, profile);
     }
 
     /** Local playlist favorites are keyed by channel ID with the channel name. */
     static SharedPreferences favorites(Context context, Jellyfin.Session profile) {
-        return context.getSharedPreferences(favoritesStore(profile), Context.MODE_PRIVATE);
-    }
-
-    private static String favoritesStore(Jellyfin.Session profile) {
-        return "stars-" + profile.user();
+        return context.getSharedPreferences("stars-" + profile.user(), Context.MODE_PRIVATE);
     }
 
     private static Response fetch(HttpUrl url, Cancel cancel) throws IOException {
@@ -674,15 +667,6 @@ final class PlaylistSource implements TvSource {
     }
 
     public void close(Jellyfin.Stream stream) {}
-
-    public void logout() {
-        String storeName = favoritesStore(profile);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            context.deleteSharedPreferences(storeName);
-        } else {
-            stars.edit().clear().apply();
-        }
-    }
 
     public void favorite(Channels.Channel channel, boolean on) throws IOException {
         String id = channel.id();
