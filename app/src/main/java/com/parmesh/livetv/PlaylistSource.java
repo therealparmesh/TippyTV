@@ -185,7 +185,16 @@ final class PlaylistSource implements TvSource {
         this.context = context.getApplicationContext();
         this.initial = initial;
         this.profile = profile;
-        stars = this.context.getSharedPreferences("stars-" + profile.user(), Context.MODE_PRIVATE);
+        stars = favorites(this.context, profile);
+    }
+
+    /** Local playlist favorites are keyed by channel ID with the channel name. */
+    static SharedPreferences favorites(Context context, Jellyfin.Session profile) {
+        return context.getSharedPreferences(favoritesStore(profile), Context.MODE_PRIVATE);
+    }
+
+    private static String favoritesStore(Jellyfin.Session profile) {
+        return "stars-" + profile.user();
     }
 
     private static Response fetch(HttpUrl url, Cancel cancel) throws IOException {
@@ -441,7 +450,8 @@ final class PlaylistSource implements TvSource {
                 throw new JSONException("Invalid Xtream categories");
             return ids;
         } catch (IOException | JSONException unavailable) {
-            if (cancel != null && cancel.isCanceled()) throw new IOException("Canceled", unavailable);
+            if (cancel != null && cancel.isCanceled())
+                throw new IOException("Canceled", unavailable);
             // Some providers never supply categories. Preserve a previously categorized lineup on
             // failure.
             if (hadCategories) throw new CategoryFailure(unavailable);
@@ -666,7 +676,7 @@ final class PlaylistSource implements TvSource {
     public void close(Jellyfin.Stream stream) {}
 
     public void logout() {
-        String storeName = "stars-" + profile.user();
+        String storeName = favoritesStore(profile);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             context.deleteSharedPreferences(storeName);
         } else {

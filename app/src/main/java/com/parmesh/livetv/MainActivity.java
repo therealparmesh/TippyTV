@@ -75,6 +75,7 @@ import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 import java.util.stream.Collectors;
@@ -502,35 +503,44 @@ public final class MainActivity extends ComponentActivity {
         else signIn.sources(message, signingOut, false);
     }
 
+    private interface ProfileSave {
+        Jellyfin.Session save(BooleanSupplier stillValid) throws Exception;
+    }
+
     void signedIn(Jellyfin.Session session) {
+        saveProfiles(
+                valid -> store.save(session, valid) ? session : null,
+                session,
+                R.string.sign_in_not_saved);
+    }
+
+    private void saveProfiles(ProfileSave operation, Jellyfin.Session checked, int errorMessage) {
         dismissDialogs();
         if (signIn != null) signIn.cancel();
         signIn = null;
         int generation = ++accountGeneration;
         accounts.execute(() -> {
-            boolean persisted;
+            Jellyfin.Session result;
             try {
-                persisted =
-                        store.save(session, () -> !destroyed && accountGeneration == generation);
+                result = operation.save(() -> !destroyed && accountGeneration == generation);
             } catch (Exception failure) {
-                persisted = false;
+                result = null;
             }
-            boolean saved = persisted;
+            Jellyfin.Session saved = result;
             ui.post(() -> {
-                if (destroyed || accountGeneration != generation) {
-                    if (session.direct()) checkedPlaylist().take(session);
-                    return;
-                }
-                if (!saved) {
-                    if (session.direct()) checkedPlaylist().take(session);
+                boolean stale = destroyed || accountGeneration != generation;
+                if ((stale || saved == null) && checked != null && checked.direct())
+                    checkedPlaylist().take(checked);
+                if (stale) return;
+                if (saved == null) {
                     if (api == null || getIntent().getBooleanExtra("addAccount", false))
-                        showLogin(getString(R.string.sign_in_not_saved));
-                    else toast(getString(R.string.sign_in_not_saved));
+                        showLogin(getString(errorMessage));
+                    else toast(getString(errorMessage));
                     return;
                 }
                 releaseMediaSession();
                 getIntent().removeExtra("addAccount");
-                if (api == null) connected(session);
+                if (api == null) connected(saved);
                 else recreate();
             });
         });
@@ -2154,12 +2164,23 @@ public final class MainActivity extends ComponentActivity {
     }
 
     void openPhoneSetup() {
-        phone.show();
+        phone.show(null);
     }
 
     void phoneSubmitted(JSONObject form) {
         String method = form.optString("method");
         if (method.equals("cancel")) return;
+        if (method.equals("backup")) {
+            toast(getString(R.string.backup_saved));
+            return;
+        }
+        if (method.equals("restore")) {
+            saveProfiles(
+                    valid -> store.restore(this, form.getJSONArray("profiles"), valid),
+                    null,
+                    R.string.restore_failed);
+            return;
+        }
         if (method.equals("expired")) {
             toast(getString(R.string.phone_expired));
             return;
@@ -2341,6 +2362,7 @@ public final class MainActivity extends ComponentActivity {
         Button switchProfile = dialog.action(R.string.switch_profile, this::profiles);
         dialog.add(switchProfile, 14);
         dialog.add(refresh, 8);
+        dialog.add(dialog.action(R.string.back_up_profiles, () -> phone.show(store)), 8);
         Button filter = button(qualityFilterLabel(), null);
         filter.setOnClickListener(view -> {
             if (qualityFilter) confirmDisableQualityFilter(filter);

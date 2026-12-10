@@ -48,6 +48,8 @@ python3 qa/check_remote_playback.py emulator-5562
 
 The emulator reaches the fixture at `http://10.0.2.2:18798`. For another port, set `JELLYFIN_QA_PORT` on the server and pass the same port with `--port` to the check.
 
+To check profile backup, favorite a demo playlist channel and download a backup through phone setup. Restore it on a fresh test install and verify the profile and favorite. Repeat with **Skip PIN** and check that only the protected file prompts for a PIN.
+
 ## Send a change
 
 Keep each commit focused on one change and use [Conventional Commits](https://www.conventionalcommits.org/). For instance, `fix: preserve focus when closing the guide` describes both the change and where it matters.

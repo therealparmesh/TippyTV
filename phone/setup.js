@@ -1,26 +1,44 @@
 "use strict";
 const byId = (id) => document.getElementById(id);
 const token = location.hash.slice(1);
+// The TV opens /backup to save its profiles to this phone.
+const backup = location.pathname === "/backup";
 history.replaceState(null, "", location.pathname);
 const form = byId("setup");
 const method = byId("method");
-const sourceFields = ["name", "address", "user", "password", "guide"].map(byId);
+const submit = form.querySelector('button[type="submit"]');
+const pin = byId("pin");
+const fileInput = byId("backup");
+let restoreFile;
+const sourceFields = [
+  "name",
+  "address",
+  "user",
+  "password",
+  "guide",
+  "backup",
+  "pin",
+].map(byId);
+const validPin = (value) => /^[0-9]{4,8}$/.test(value);
 function configure() {
   const playlist = method.value === "playlist",
-    xtream = method.value === "xtream";
+    xtream = method.value === "xtream",
+    restore = method.value === "restore";
   for (const [id, visible] of Object.entries({
-    address: Boolean(method.value),
+    address: Boolean(method.value) && !restore,
     name: playlist || xtream,
     guide: playlist,
     user: xtream || method.value === "jellyfin",
     password: xtream || method.value === "jellyfin",
+    backup: restore,
+    pin: restore && Boolean(restoreFile?.data),
   })) {
     const field = byId(id);
     field.parentElement.hidden = !visible;
     field.disabled = !visible;
     field.required = visible && id !== "guide" && (id !== "password" || xtream);
   }
-  form.querySelector('button[type="submit"]').disabled = !method.value;
+  submit.disabled = !method.value || (restore && !restoreFile);
   byId("addressLabel").textContent = playlist
     ? "Playlist URL or Gist"
     : xtream
@@ -53,12 +71,25 @@ function finish(message) {
   form.replaceChildren(byId("message"));
   byId("message").textContent = message;
 }
+function download(file) {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(file);
+  link.download = `tippytv-profiles-${new Date().toISOString().slice(0, 10)}.json`;
+  link.click();
+}
 let pending = false;
 async function send(cancel) {
   if (pending) return;
+  const choice = backup ? "backup" : method.value;
   if (!cancel) {
-    const playlist = method.value === "playlist";
-    if (!validUrl(byId("address").value, !playlist)) {
+    const playlist = choice === "playlist";
+    if (choice === "backup" || choice === "restore") {
+      if (pin.value && !validPin(pin.value)) {
+        byId("message").textContent = "Enter a 4–8 digit PIN.";
+        pin.focus();
+        return;
+      }
+    } else if (!validUrl(byId("address").value, !playlist)) {
       byId("message").textContent = playlist
         ? "Enter an HTTP or HTTPS playlist URL."
         : "Enter a valid server address.";
@@ -77,12 +108,14 @@ async function send(cancel) {
     byId("message").textContent = "";
   }
   pending = true;
-  const data = { method: cancel ? "cancel" : method.value };
-  if (!cancel)
-    for (const field of sourceFields) {
-      if (!field.disabled) data[field.id] = field.value;
-    }
+  const data = { method: cancel ? "cancel" : choice };
   try {
+    if (!cancel && backup) data.pin = pin.value;
+    else if (!cancel)
+      for (const field of sourceFields) {
+        if (!field.disabled)
+          data[field.id] = field.type === "file" ? restoreFile : field.value;
+      }
     const response = await fetch("/finish", {
       method: "POST",
       headers: {
@@ -94,14 +127,24 @@ async function send(cancel) {
       credentials: "omit",
       redirect: "error",
     });
-    if (response.ok)
+    if (response.ok && cancel)
       finish(
-        cancel
-          ? "Setup canceled. You can close this page."
-          : "Continue on your TV. You can close this page.",
+        backup
+          ? "Backup canceled. You can close this page."
+          : "Setup canceled. You can close this page.",
       );
+    else if (response.ok && backup) {
+      download(await response.blob());
+      finish("Backup saved to this phone. You can close this page.");
+    } else if (response.ok)
+      finish("Continue on your TV. You can close this page.");
+    else if (response.status === 413)
+      byId("message").textContent = "Backup exceeds 4 MiB.";
     else if (response.status === 400)
-      byId("message").textContent = "Check the required fields and try again.";
+      byId("message").textContent =
+        choice === "restore"
+          ? "Check the backup file and PIN, then try again."
+          : "Check the required fields and try again.";
     else finish("Scan a new code on your TV to start again.");
   } catch {
     finish("Check your TV. If setup did not continue, scan a new code.");
@@ -116,13 +159,56 @@ method.onchange = () => {
   if (!(jellyfin(source) && jellyfin(selected))) {
     for (const field of sourceFields) field.value = "";
   }
+  restoreFile = null;
+  byId("message").textContent = "";
   source = selected;
   configure();
+};
+fileInput.onchange = async () => {
+  const file = fileInput.files[0];
+  restoreFile = null;
+  pin.value = "";
+  configure();
+  byId("message").textContent = "";
+  if (!file) return;
+  if (file.size > 4 * 1024 * 1024) {
+    byId("message").textContent = "Backup exceeds 4 MiB.";
+    return;
+  }
+  try {
+    const parsed = JSON.parse(await file.text());
+    if (file !== fileInput.files[0]) return;
+    if (
+      parsed?.tippytv !== 1 ||
+      !(parsed.data || Array.isArray(parsed.profiles))
+    )
+      throw new Error();
+    restoreFile = parsed;
+    configure();
+    if (!pin.disabled) pin.focus();
+  } catch {
+    if (file === fileInput.files[0])
+      byId("message").textContent = "Choose a TippyTV backup file.";
+  }
 };
 form.onsubmit = (e) => {
   e.preventDefault();
   send(false);
 };
+byId("skip").onclick = () => {
+  pin.value = "";
+  send(false);
+};
 byId("cancel").onclick = () => send(true);
 configure();
+if (backup) {
+  byId("title").textContent = "Back up profiles";
+  method.parentElement.hidden = method.disabled = true;
+  pin.parentElement.hidden = pin.disabled = false;
+  byId("pinLabel").textContent = "PIN (4–8 digits)";
+  byId("skip").hidden = byId("note").hidden = false;
+  submit.textContent = "Download backup";
+  pin.oninput = () => (submit.disabled = !validPin(pin.value));
+  pin.focus();
+}
 if (!token) finish("Scan the code on your TV to open a new setup session.");

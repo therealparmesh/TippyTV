@@ -67,3 +67,7 @@ button[type="submit"]:disabled {
   border-color: var(--darcula-border);
   color: var(--darcula-disabled);
 }
+#note {
+  color: var(--darcula-text);
+  font-size: 0.9rem;
+}

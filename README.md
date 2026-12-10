@@ -33,6 +33,12 @@ Choose **Set up with your phone → Continue** on the TV, then scan the QR code 
 
 The TV hosts the HTTPS form and keeps its certificate keys locally. First-time setup needs internet access and may take several minutes. The QR code expires after 15 minutes. [Privacy policy](https://therealparmesh.github.io/TippyTV/privacy.html) · [Lancert terms](https://lancert.dev/terms) · [Let's Encrypt agreements](https://letsencrypt.org/repository/)
 
+### Back up and restore profiles
+
+Choose **Profile → Back up profiles → Continue**, then scan the QR code. Set a 4–8 digit PIN and choose **Download backup** to save your profiles, sign-ins, and Xtream and playlist favorites to a file on your phone. The PIN keeps casual viewers out of the file, so store it somewhere private. Choose **Skip PIN** to save the file without one.
+
+To restore on any TV, choose **Set up with your phone**, then choose **Restore a backup** on the phone and pick the file. Enter the PIN if prompted. Matching profiles are updated, favorites are merged, and the profile that was active at backup opens. The TV downloads its channel lineup and guide from the source.
+
 ## Watch live TV
 
 | To…                         | Use…                                                                                                                                                                                                                                                  |
@@ -51,7 +57,7 @@ With more than 50 categories, press **Left** in the category list to reach **−
 
 The channel count shows your active category and search term. The toolbar stays visible while channels load. **Profile** is always available. **Categories** is enabled when the provider supplies Xtream categories, M3U groups, or Jellyfin channel genres. Search and **A–Z** work within the current list. **Favorites** shows favorites across the profile. **Back** clears a search first, then returns from Favorites to the list you left. Press **Back** in a category to return to the full lineup.
 
-Jellyfin favorites sync to your server account. Xtream and playlist favorites stay with their profile on this TV. A provider rename or a change to a channel's identity can require adding it again.
+Jellyfin favorites sync to your server account. TippyTV saves Xtream and playlist favorites locally and includes them in profile backups. A provider rename or a change to a channel's identity can require adding it again.
 
 With **Profile → Low-quality content filter** enabled, TippyTV hides channels using the provider's flags, groups, genres, or tags. The setting is on by default and applies across profiles on this TV. Turning it off asks for confirmation.
 

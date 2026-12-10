@@ -27,6 +27,7 @@ import java.io.BufferedReader;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.nio.charset.StandardCharsets;
@@ -43,12 +44,22 @@ final class PhoneSetup {
         this.activity = activity;
     }
 
-    void show() {
+    /** Opens setup, or a backup when a profile store is supplied. */
+    void show(SessionStore backupStore) {
         close();
-        TvDialog screen = new TvDialog(activity, activity.getString(R.string.phone_setup));
+        boolean backup = backupStore != null;
+        TvDialog screen =
+                new TvDialog(
+                        activity,
+                        activity.getString(
+                                backup ? R.string.back_up_profiles : R.string.phone_setup));
         dialog = screen;
         TextView status =
-                activity.text(activity.getString(R.string.phone_consent), 17, MainActivity.TEXT);
+                activity.text(
+                        activity.getString(
+                                backup ? R.string.backup_consent : R.string.phone_consent),
+                        17,
+                        MainActivity.TEXT);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         ProgressBar spinner = new ProgressBar(activity);
         spinner.setIndeterminateTintList(ColorStateList.valueOf(MainActivity.ACCENT));
@@ -82,7 +93,8 @@ final class PhoneSetup {
                 start.setVisibility(View.GONE);
                 spinner.setVisibility(View.VISIBLE);
                 status.setText(R.string.phone_preparing);
-                new Thread(() -> serve(screen, status, spinner, qr, start), "phone-setup").start();
+                new Thread(() -> serve(screen, backupStore, status, spinner, qr, start), "phone-setup")
+                        .start();
             });
         });
         screen.add(start, 12);
@@ -118,7 +130,12 @@ final class PhoneSetup {
     }
 
     private void serve(
-            TvDialog screen, TextView status, ProgressBar spinner, ImageView qr, Button start) {
+            TvDialog screen,
+            SessionStore backupStore,
+            TextView status,
+            ProgressBar spinner,
+            ImageView qr,
+            Button start) {
         Process child = null;
         try {
             ConnectivityManager cm = activity.getSystemService(ConnectivityManager.class);
@@ -168,6 +185,12 @@ final class PhoneSetup {
                                 .start();
                 process = child;
             }
+            // The helper reads one line: the profiles to back up, or nothing for setup.
+            String line =
+                    (backupStore == null ? "" : backupStore.backup(activity).toString()) + "\n";
+            OutputStream input = child.getOutputStream();
+            input.write(line.getBytes(StandardCharsets.UTF_8));
+            input.flush();
             try (BufferedReader out =
                     new BufferedReader(
                             new InputStreamReader(
