@@ -13,7 +13,9 @@ import okhttp3.Request;
 
 import org.junit.Test;
 
+import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.StringReader;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -24,6 +26,10 @@ import java.util.concurrent.TimeUnit;
 
 public class PlaylistSourceTest {
     private static final HttpUrl BASE = HttpUrl.get("https://example.com/group/list");
+
+    private static Map<String, PlaylistSource.Entry> parse(String text) throws IOException {
+        return PlaylistSource.parse(new BufferedReader(new StringReader(text)), BASE, "Live");
+    }
 
     @Test
     public void xtreamProfilesUseSeparateFavoriteStoresAndEncodeCredentials() {
@@ -57,11 +63,11 @@ public class PlaylistSourceTest {
         String a = "#EXTINF:-1 tvg-id=\"news\",News East\neast.m3u8\n";
         String b = "#EXTINF:-1 tvg-id=\"news\",News West\nwest.m3u8\n";
         String other = "#EXTINF:-1,Other\no.ts\n";
-        var first = PlaylistSource.parse("#EXTM3U\n" + a + other + b, BASE, "News");
+        var first = parse("#EXTM3U\n" + a + other + b);
         assertEquals(
                 List.of("News East", "Other", "News West"),
                 first.values().stream().map(PlaylistSource.Entry::name).toList());
-        assertEquals(first, PlaylistSource.parse("#EXTM3U\n" + b + other + a, BASE, "News"));
+        assertEquals(first, parse("#EXTM3U\n" + b + other + a));
         assertTrue(
                 first.values().stream()
                         .anyMatch(e -> e.url().equals(BASE.resolve("east.m3u8").toString())));
@@ -71,7 +77,7 @@ public class PlaylistSourceTest {
     @Test
     public void hlsManifestIsOneChannelAndUsesManifestUrl() throws IOException {
         String data = "\uFEFF\r\n#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\nsegment.ts\n";
-        var channels = PlaylistSource.parse(data, BASE, "Live");
+        var channels = parse(data);
         assertEquals(1, channels.size());
         assertEquals(BASE.toString(), channels.get("stream").url());
     }
@@ -79,13 +85,11 @@ public class PlaylistSourceTest {
     @Test
     public void titleCanContainQuotedTextThatLooksLikeAnAttribute() throws IOException {
         var rows =
-                PlaylistSource.parse(
+                parse(
                         "#EXTM3U\n"
                             + "#EXTINF:-1 tvg-id=\"a\" group-title=\"TV, US\",News tvg-id=\"west\","
                             + " Live\n"
-                            + "a.ts",
-                        BASE,
-                        "Live");
+                            + "a.ts");
         assertEquals("News tvg-id=\"west\", Live", rows.get("id:a").name());
     }
 
@@ -93,7 +97,7 @@ public class PlaylistSourceTest {
     public void plainM3uCanUseRelativePaths() throws IOException {
         assertEquals(
                 BASE.resolve("news.ts").toString(),
-                PlaylistSource.parse("news.ts\n", BASE, "Live").values().iterator().next().url());
+                parse("news.ts\n").values().iterator().next().url());
     }
 
     @Test
@@ -122,7 +126,7 @@ public class PlaylistSourceTest {
     public void m3uGroupDirectivesCarryForwardUntilReset() throws IOException {
         var entries =
                 List.copyOf(
-                        PlaylistSource.parse(
+                        parse(
                                         "#EXTM3U\n"
                                                 + "#EXTGRP:HD;XXX\n"
                                                 + "#EXTINF:-1,East\n"
@@ -136,9 +140,7 @@ public class PlaylistSourceTest {
                                                 + "#EXTGRP:\n"
                                                 + "#EXTINF:-1,News\n"
                                                 + "d.ts\n"
-                                                + "#EXTINF:-1 group-title=\"Adult\",Local\ne.ts",
-                                        BASE,
-                                        "QA")
+                                                + "#EXTINF:-1 group-title=\"Adult\",Local\ne.ts")
                                 .values());
         assertEquals(
                 List.of(
@@ -155,32 +157,18 @@ public class PlaylistSourceTest {
 
     @Test
     public void htmlResponseCannotReplaceTheLineup() {
+        assertThrows(PlaylistSource.SourceFailure.class, () -> parse("<html>Unavailable</html>"));
         assertThrows(
                 IOException.class,
-                () -> PlaylistSource.parse("<html>Unavailable</html>", BASE, "Live"));
+                () -> parse("#EXTM3U\n#EXTINF:-1,News\nnews.m3u8\n<html>Unavailable</html>"));
         assertThrows(
                 IOException.class,
-                () ->
-                        PlaylistSource.parse(
-                                "#EXTM3U\n#EXTINF:-1,News\nnews.m3u8\n<html>Unavailable</html>",
-                                BASE,
-                                "Live"));
-        assertThrows(
-                IOException.class,
-                () ->
-                        PlaylistSource.parse(
-                                "#EXTM3U\n#EXT-X-TARGETDURATION:4\n  <html>Unavailable</html>",
-                                BASE,
-                                "Live"));
+                () -> parse("#EXTM3U\n#EXT-X-TARGETDURATION:4\n  <html>Unavailable</html>"));
     }
 
     @Test
     public void m3uSupportsCaseInsensitiveAndUnquotedAttributes() throws IOException {
-        var rows =
-                PlaylistSource.parse(
-                        "#EXTM3U\n#EXTINF:-1 TVG-ID=\"ch1\" TVG-CHNO=42,Channel One\nstream.ts\n",
-                        BASE,
-                        "Live");
+        var rows = parse("#EXTM3U\n#EXTINF:-1 TVG-ID=\"ch1\" TVG-CHNO=42,Channel One\nstream.ts\n");
         assertTrue(rows.containsKey("id:ch1"));
         assertEquals("42", rows.get("id:ch1").number());
         assertEquals("Channel One", rows.get("id:ch1").name());
@@ -195,6 +183,8 @@ public class PlaylistSourceTest {
         assertEquals(0L, PlaylistSource.timestamp("19700101000000Z"));
         assertEquals(1_000L, PlaylistSource.timestamp("19700101010001+0100"));
         assertEquals(-1L, PlaylistSource.timestamp("not-a-timestamp"));
+        assertEquals(-1L, PlaylistSource.timestamp("20250229090000 UTC"));
+        assertEquals(-1L, PlaylistSource.timestamp("20250228240000 UTC"));
     }
 
     @Test
@@ -227,6 +217,17 @@ public class PlaylistSourceTest {
         assertEquals(1, budget.rows.get("ch1").size());
         assertFalse(budget.add("ch4", "Now 4", now, now + hour, "Live 4"));
         assertTrue(budget.full());
+
+        var limited = new PlaylistSource.GuideBudget(now, 2, 100, 4);
+        assertTrue(limited.add("ch1", "News", now, now + hour, "Too long"));
+        assertTrue(limited.add("ch2", "Sport", now, now + hour, "Live"));
+        assertEquals("", limited.rows.get("ch1").get(0).description());
+        assertEquals("Live", limited.rows.get("ch2").get(0).description());
+
+        var longTitle = new PlaylistSource.GuideBudget(now, 1, 120, 0);
+        String prefix = "A".repeat(118);
+        assertTrue(longTitle.add("ch1", prefix + "📺 News", now, now + hour, ""));
+        assertEquals(prefix + "…", longTitle.rows.get("ch1").get(0).title());
 
         // Char cap drops description when only the title fits, and rejects once title exceeds cap.
         var tight = new PlaylistSource.GuideBudget(now, 10, 12, 100);

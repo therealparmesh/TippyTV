@@ -1981,7 +1981,6 @@ public final class MainActivity extends ComponentActivity {
         long initial = GuideCache.window(System.currentTimeMillis());
         long step = GUIDE_HOURS * 3_600_000L;
         long limit = initial + GUIDE_DAYS * 86_400_000L;
-        long[] window = {initial};
         TvDialog dialog = new TvDialog(this, channel.label());
         TextView caption = text("", 16, ACCENT);
         dialog.add(caption, 8);
@@ -2004,122 +2003,110 @@ public final class MainActivity extends ComponentActivity {
         if (!alreadyPlaying)
             addButton(actions, dialog.action(R.string.watch_channel, () -> tune(channel, false)));
         dialog.add(scrollBar(actions), 14);
-        Future<?>[] request = {null};
-        Runnable fetch =
-                new Runnable() {
-                    @Override
-                    public void run() {
-                        long from = window[0];
-                        int generation = guideGeneration;
-                        request[0] =
-                                guide.submit(() -> {
-                                    List<Channels.Program> result;
+        class Schedule implements Runnable {
+            private long window;
+            private int revision;
+            private Future<?> request;
+
+            void cancel() {
+                ++revision;
+                ui.removeCallbacks(this);
+                if (request != null) request.cancel(false);
+            }
+
+            void display(List<Channels.Program> programs) {
+                showSchedule(entries, programs);
+                schedule.post(
+                        () -> schedule.setFocusable(entries.getHeight() > schedule.getHeight()));
+            }
+
+            @Override
+            public void run() {
+                if (destroyed || server != api || !dialog.isShowing()) return;
+                long from = window;
+                int generation = guideGeneration;
+                int started = revision;
+                request =
+                        guide.submit(
+                                () -> {
                                     try {
-                                        result =
+                                        var programs =
                                                 server.programs(
                                                                 List.of(channel.id()),
                                                                 from,
                                                                 GUIDE_HOURS)
                                                         .get(channel.id());
+                                        ui.post(() -> complete(started, generation, programs));
                                     } catch (Exception | OutOfMemoryError failure) {
-                                        result = null;
+                                        ui.post(() -> complete(started, generation, null));
                                     }
-                                    List<Channels.Program> programs = result;
-                                    ui.post(() -> {
-                                        if (destroyed
-                                                || server != api
-                                                || !dialog.isShowing()
-                                                || window[0] != from) return;
-                                        if (generation != guideGeneration) {
-                                            run();
-                                        } else if (programs == null) {
-                                            scheduleMessage(entries, R.string.guide_load_failed);
-                                            LinearLayout.LayoutParams size =
-                                                    new LinearLayout.LayoutParams(
-                                                            WRAP_CONTENT, dp(44));
-                                            size.topMargin = dp(12);
-                                            entries.addView(retry, size);
-                                        } else {
-                                            epg.put(
-                                                    from,
-                                                    channel.id(),
-                                                    programs,
-                                                    SystemClock.elapsedRealtime());
-                                            showSchedule(entries, programs);
-                                            schedule.post(() ->
-                                                    schedule.setFocusable(
-                                                            entries.getHeight()
-                                                                    > schedule.getHeight()));
-                                        }
-                                    });
                                 });
-                    }
-                };
-        Runnable cancel =
-                () -> {
-                    ui.removeCallbacks(fetch);
-                    if (request[0] != null) request[0].cancel(false);
-                };
-        Runnable load =
-                () -> {
-                    cancel.run();
-                    long from = window[0];
-                    boolean current = from == GuideCache.window(System.currentTimeMillis());
-                    if ((from == initial && earlier.hasFocus()) || (current && now.hasFocus()))
-                        later.requestFocus();
-                    if (from == limit && later.hasFocus()) earlier.requestFocus();
-                    earlier.setEnabled(from > initial);
-                    later.setEnabled(from < limit);
-                    now.setEnabled(!current);
-                    Date date = new Date(from);
-                    Date end = new Date(from + step);
-                    String startDate = guideDate.format(date), endDate = guideDate.format(end);
-                    caption.setText(
-                            startDate.equals(endDate)
-                                    ? getString(
-                                            R.string.guide_window,
-                                            startDate,
-                                            clock.format(date),
-                                            clock.format(end))
-                                    : getString(
-                                            R.string.guide_window_overnight,
-                                            startDate,
-                                            clock.format(date),
-                                            endDate,
-                                            clock.format(end)));
-                    if (retry.hasFocus() || schedule.hasFocus())
-                        (later.isEnabled() ? later : earlier).requestFocus();
-                    schedule.scrollTo(0, 0);
-                    List<Channels.Program> cached =
-                            epg.get(from, channel.id(), SystemClock.elapsedRealtime());
-                    schedule.setFocusable(false);
-                    if (cached != null) {
-                        showSchedule(entries, cached);
-                        schedule.post(() ->
-                                schedule.setFocusable(entries.getHeight() > schedule.getHeight()));
-                    } else {
-                        scheduleMessage(entries, R.string.guide_loading);
-                        ui.postDelayed(fetch, 150);
-                    }
-                };
-        retry.setOnClickListener(view -> load.run());
-        earlier.setOnClickListener(view -> {
-            window[0] = Math.max(initial, window[0] - step);
-            load.run();
-        });
-        later.setOnClickListener(view -> {
-            window[0] = Math.min(limit, window[0] + step);
-            load.run();
-        });
-        now.setOnClickListener(view -> {
-            window[0] =
-                    Math.max(
-                            initial,
-                            Math.min(limit, GuideCache.window(System.currentTimeMillis())));
-            load.run();
-        });
-        dialog.onDismiss(cancel);
-        load.run();
+            }
+
+            private void complete(int started, int generation, List<Channels.Program> programs) {
+                if (destroyed || server != api || !dialog.isShowing() || revision != started)
+                    return;
+                if (generation != guideGeneration) {
+                    run();
+                } else if (programs == null) {
+                    scheduleMessage(entries, R.string.guide_load_failed);
+                    LinearLayout.LayoutParams size =
+                            new LinearLayout.LayoutParams(WRAP_CONTENT, dp(44));
+                    size.topMargin = dp(12);
+                    entries.addView(retry, size);
+                } else {
+                    epg.put(window, channel.id(), programs, SystemClock.elapsedRealtime());
+                    display(programs);
+                }
+            }
+
+            void load(long target) {
+                cancel();
+                long from = Math.max(initial, Math.min(limit, target));
+                window = from;
+                boolean current = from == GuideCache.window(System.currentTimeMillis());
+                if ((from == initial && earlier.hasFocus()) || (current && now.hasFocus()))
+                    later.requestFocus();
+                if (from == limit && later.hasFocus()) earlier.requestFocus();
+                earlier.setEnabled(from > initial);
+                later.setEnabled(from < limit);
+                now.setEnabled(!current);
+                Date date = new Date(from);
+                Date end = new Date(from + step);
+                String startDate = guideDate.format(date), endDate = guideDate.format(end);
+                caption.setText(
+                        startDate.equals(endDate)
+                                ? getString(
+                                        R.string.guide_window,
+                                        startDate,
+                                        clock.format(date),
+                                        clock.format(end))
+                                : getString(
+                                        R.string.guide_window_overnight,
+                                        startDate,
+                                        clock.format(date),
+                                        endDate,
+                                        clock.format(end)));
+                if (retry.hasFocus() || schedule.hasFocus())
+                    (later.isEnabled() ? later : earlier).requestFocus();
+                schedule.scrollTo(0, 0);
+                List<Channels.Program> cached =
+                        epg.get(from, channel.id(), SystemClock.elapsedRealtime());
+                schedule.setFocusable(false);
+                if (cached != null) display(cached);
+                else {
+                    scheduleMessage(entries, R.string.guide_loading);
+                    ui.postDelayed(this, 150);
+                }
+            }
+        }
+        Schedule page = new Schedule();
+        retry.setOnClickListener(view -> page.load(page.window));
+        earlier.setOnClickListener(view -> page.load(page.window - step));
+        later.setOnClickListener(view -> page.load(page.window + step));
+        now.setOnClickListener(view -> page.load(GuideCache.window(System.currentTimeMillis())));
+        dialog.onDismiss(page::cancel);
+        page.load(initial);
         dialog.show(later);
     }
 

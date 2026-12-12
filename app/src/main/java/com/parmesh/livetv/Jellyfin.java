@@ -138,10 +138,6 @@ final class Jellyfin implements TvSource {
     }
 
     HttpUrl playbackUrl(String address) throws IOException {
-        return nativePlaybackUrl(resolvedPlaybackUrl(address));
-    }
-
-    private HttpUrl resolvedPlaybackUrl(String address) throws IOException {
         String target = address.trim();
         String prefix = base.encodedPath();
         while (prefix.endsWith("/")) prefix = prefix.substring(0, prefix.length() - 1);
@@ -460,7 +456,7 @@ final class Jellyfin implements TvSource {
         try {
             String address = str(source, "TranscodingUrl");
             if (address.isBlank()) throw new NoCompatibleStream();
-            HttpUrl original = resolvedPlaybackUrl(address);
+            HttpUrl original = playbackUrl(address);
             HttpUrl resolved = nativePlaybackUrl(original);
             return new Stream(
                     resolved, liveId, playId, fallback, nativeHostHeader(original, resolved));

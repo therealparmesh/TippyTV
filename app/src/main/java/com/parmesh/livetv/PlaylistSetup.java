@@ -53,15 +53,11 @@ final class PlaylistSetup {
         guide = form.optString("guide");
         username = form.optString("user");
         password = form.optString("password");
-        show(true);
+        show(true, "");
     }
 
     void show() {
         show(false, "");
-    }
-
-    private void show(boolean submitted) {
-        show(submitted, "");
     }
 
     private void show(boolean submitted, String initialError) {
@@ -378,26 +374,11 @@ final class PlaylistSetup {
     }
 
     private String formatError(int fallback, Exception failure) {
-        String detail = failure.getMessage();
-        if (detail != null && !detail.isBlank() && fallback != R.string.gist_read_failed) {
-            if (detail.startsWith("Could not download source (") && detail.endsWith(").")) {
-                String reason = detail.substring(27, detail.length() - 2);
-                return activity.getString(
-                        xtream
-                                ? R.string.xtream_read_failed_detail
-                                : R.string.playlist_read_failed_detail,
-                        reason);
-            }
-            if (detail.equals("File is too large.")
-                    || detail.equals("Playlist contains no playable channels.")
-                    || detail.equals("Xtream returned no live channels.")) {
-                return activity.getString(
-                        xtream
-                                ? R.string.xtream_read_failed_detail
-                                : R.string.playlist_read_failed_detail,
-                        detail.substring(0, detail.length() - 1));
-            }
-        }
-        return activity.getString(fallback);
+        if (fallback == R.string.gist_read_failed
+                || !(failure instanceof PlaylistSource.SourceFailure))
+            return activity.getString(fallback);
+        return activity.getString(
+                xtream ? R.string.xtream_read_failed_detail : R.string.playlist_read_failed_detail,
+                failure.getMessage());
     }
 }
