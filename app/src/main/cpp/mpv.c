@@ -35,7 +35,8 @@ typedef struct {
     int still_image;
     int ended;
     int fatal;
-    double aspect;
+    double frame_aspect, pixel_aspect;
+    double initial_frame_aspect, initial_pixel_aspect;
     double fps;
     double metrics[METRIC_COUNT];
     int metric_available[METRIC_COUNT];
@@ -160,7 +161,8 @@ JNIEXPORT jlong JNICALL Java_com_parmesh_livetv_MpvPlayer_create(
         mpv_initialize(p->mpv) < 0)
         goto fail;
     mpv_observe_property(p->mpv, 0, "paused-for-cache", MPV_FORMAT_FLAG);
-    mpv_observe_property(p->mpv, 1, "video-params/aspect", MPV_FORMAT_DOUBLE);
+    mpv_observe_property(p->mpv, 1, "video-params/sar", MPV_FORMAT_DOUBLE);
+    mpv_observe_property(p->mpv, 4, "video-params/par", MPV_FORMAT_DOUBLE);
     // Observe on the worker at initialization; never synchronously query the
     // core from Android's UI thread, including through dumpsys diagnostics.
     for (size_t i = 0; i < METRIC_COUNT; i++)
@@ -208,7 +210,10 @@ JNIEXPORT jint JNICALL Java_com_parmesh_livetv_MpvPlayer_poll(JNIEnv *env,
                 p->buffering = *(int *)property->data;
             if (event->reply_userdata == 1 &&
                 property->format == MPV_FORMAT_DOUBLE && property->data)
-                p->aspect = *(double *)property->data;
+                p->frame_aspect = *(double *)property->data;
+            if (event->reply_userdata == 4 &&
+                property->format == MPV_FORMAT_DOUBLE && property->data)
+                p->pixel_aspect = *(double *)property->data;
             if (event->reply_userdata == 2)
                 p->still_image = property->format == MPV_FORMAT_FLAG &&
                                  property->data && *(int *)property->data;
@@ -253,7 +258,19 @@ JNIEXPORT jint JNICALL Java_com_parmesh_livetv_MpvPlayer_poll(JNIEnv *env,
 
 JNIEXPORT jdouble JNICALL Java_com_parmesh_livetv_MpvPlayer_aspect(
     JNIEnv *env, jclass type, jlong handle) {
-    return ((Player *)(intptr_t)handle)->aspect;
+    Player *p = (Player *)(intptr_t)handle;
+    if (p->frame_aspect <= 0 || p->pixel_aspect <= 0)
+        return 0;
+    if (!p->initial_frame_aspect) {
+        p->initial_frame_aspect = p->frame_aspect;
+        p->initial_pixel_aspect = p->pixel_aspect;
+    }
+    // MediaCodec can retain the opening pixel aspect across live format
+    // changes. Don't apply that correction to a differently shaped frame.
+    if (p->frame_aspect != p->initial_frame_aspect &&
+        p->pixel_aspect == p->initial_pixel_aspect)
+        return p->frame_aspect;
+    return p->frame_aspect * p->pixel_aspect;
 }
 
 JNIEXPORT jdouble JNICALL Java_com_parmesh_livetv_MpvPlayer_fps(JNIEnv *env,

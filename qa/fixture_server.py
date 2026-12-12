@@ -374,7 +374,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.result(204)
         if path == "/qa/rendition":
             name = q.get("name", [""])[0]
-            if name not in ("", "_hd", "_720", "_43"):
+            if name not in ("", "_hd", "_720", "_43", "_wide"):
                 return self.result(400, {})
             with lock:
                 state["rendition"] = name

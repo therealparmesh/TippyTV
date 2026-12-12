@@ -53,6 +53,8 @@ To restore, choose **Set up with your phone** on the TV’s first screen or unde
 | Read the guide              | Open **Guide** from the toolbar, channel menu, or full screen. **Earlier** and **Later** move three hours at a time, **Now** returns to the current window, and **Watch** tunes the channel.                                                          |
 | Watch two channels          | Hold **Select** on the second channel and choose **Play in inset**. **Swap** changes which channel has audio. Choose **Close inset** in full screen or by holding **Select** on the inset channel to stop the second stream.                          |
 
+TippyTV keeps the channel’s display aspect ratio in preview, full screen, and the inset. You may see bars above and below the picture or on the sides.
+
 With more than 50 categories, press **Left** in the category list to reach **−50**, **+50**, and **A–Z**. Press **Up** after paging to focus the destination. Press **Select** on a category to apply it, or **Back** to keep your current view.
 
 The channel count shows your active category and search term. The toolbar stays visible while channels load. **Profile** is always available. **Categories** is enabled when the provider supplies Xtream categories, M3U groups, or Jellyfin channel genres. Search and **A–Z** work within the current list. **Favorites** shows favorites across the profile. **Back** clears a search first, then returns from Favorites to the list you left. Press **Back** in a category to return to the full lineup.

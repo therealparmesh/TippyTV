@@ -136,16 +136,12 @@ def screenshot():
     return width, height, memoryview(raw)[-width * height * 4 :]
 
 
-def pictures_visible(inset_aspect=16 / 9, *, preview=None):
+def pictures_visible(inset_aspect=16 / 9):
     # Resizing can temporarily precede the next GPU buffer. Require real pixels
     # within a bounded interval, rather than accepting only a player status.
     for attempt in range(6):
         try:
-            if preview is None:
-                check_pictures(inset_aspect)
-            else:
-                width, _, pixels = screenshot()
-                check_geometry(width, pixels, preview, 16 / 9)
+            check_pictures(inset_aspect)
             return
         except AssertionError:
             if attempt == 5:
@@ -164,11 +160,22 @@ def check_geometry(width, pixels, bounds, aspect):
     assert red > 160 and blue > 160 and green < 100, (
         "Picture edge is cropped, padded, or incorrectly scaled"
     )
-    if content_w < w * 0.9:
-        x, y = int(left + (w - content_w) / 4), int(top + h * 0.4)
-        assert max(pixels[(y * width + x) * 4 : (y * width + x) * 4 + 3]) < 45, (
-            "Pillarbox contains video or stale pixels"
-        )
+
+    # Check both edges against the expected bars. The marker alone can miss
+    # a small stretch caused by carrying pixel aspect over from the last feed.
+    def bright(x, y):
+        offset = (y * width + x) * 4
+        return max(pixels[offset : offset + 3]) > 45
+
+    x, y = left + int(w * 0.7), top + int(h * 0.4)
+    dx, dy = round((w - content_w) / 2), round((h - content_h) / 2)
+    assert bright(left + dx + 5, y) and bright(x, top + dy + 5), (
+        "Picture does not reach the expected edges"
+    )
+    if dx > 8:
+        assert not bright(left + dx - 5, y), "Video extends into the pillarbox"
+    if dy > 8:
+        assert not bright(x, top + dy - 5), "Video extends into the letterbox"
 
 
 def check_pictures(inset_aspect):
@@ -217,14 +224,25 @@ def preview_bounds():
 
 
 def preview_letterbox():
-    left, top, right, bottom = preview_bounds()
+    bounds = preview_bounds()
+    left, top, right, bottom = bounds
     bar = ((bottom - top) - (right - left) * 9 / 16) / 2
     assert bar > 8, "Fixture needs a letterboxed preview"
-    width, _, pixels = screenshot()
-    for y in (int(top + bar / 2), int(bottom - bar / 2)):
+    # While tuning, the status covers the top bar. The bottom must stay clear
+    # even on the first frame, before the player reports live playback.
+    y = int(bottom - bar / 2)
+    deadline = time.monotonic() + 6
+    while True:
+        width, _, pixels = screenshot()
         for x in range(left + (right - left) // 4, right - (right - left) // 4, 8):
             rgb = pixels[(y * width + x) * 4 : (y * width + x) * 4 + 3]
             assert max(rgb) < 45, "Preview letterbox contains colored or stale pixels"
+        try:
+            check_geometry(width, pixels, bounds, 16 / 9)
+            return
+        except AssertionError:
+            if time.monotonic() >= deadline:
+                raise
 
 
 def preview_blank_during_tune():
@@ -449,7 +467,7 @@ try:
 finally:
     request("/qa/open_delay?ms=0", {})
 streams(1)
-pictures_visible(preview=preview_bounds())
+preview_letterbox()
 key(4)
 streams(0)
 key(19)
@@ -458,6 +476,8 @@ print(
     "PASS: a channel switch clears the previous frame before the new tune", flush=True
 )
 
+# Start anamorphic so the next resolution switch also changes pixel shape.
+request("/qa/rendition?name=_43", {})
 request("/qa/open_delay?ms=8000", {})
 key(23)
 pending = nodes()
@@ -556,6 +576,7 @@ geometry_opened = request("/qa/status")["opened"]
 for rendition, aspect in (
     ("_hd", 16 / 9),
     ("_720", 16 / 9),
+    ("_wide", 640 / 272),
     ("_43", 4 / 3),
     ("", 16 / 9),
 ):
@@ -589,7 +610,7 @@ assert request("/qa/status")["opened"] == geometry_opened, (
     "Resolution change reopened a stream"
 )
 print(
-    "PASS: 1080p → 720p → 4:3 → 16:9 preserve full picture, aspect ratio and PiP",
+    "PASS: 1080p → 720p → ultrawide → anamorphic 4:3 → 16:9 preserve full picture, aspect ratio and PiP",
     flush=True,
 )
 

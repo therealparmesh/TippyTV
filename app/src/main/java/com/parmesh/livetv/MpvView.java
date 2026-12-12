@@ -63,6 +63,7 @@ final class MpvView extends FrameLayout {
         double ratio = Double.isFinite(aspect) && aspect > 0 ? aspect : 0;
         if (ratio != videoAspect) {
             videoAspect = ratio;
+            if (output != null) output.setAlpha(ratio > 0 ? 1f : 0f);
             requestLayout();
         }
     }
@@ -123,6 +124,8 @@ final class MpvView extends FrameLayout {
 
         @Override
         public void onSurfaceTextureAvailable(SurfaceTexture texture, int width, int height) {
+            // Create the decoder surface, but keep the first frames hidden until they fit.
+            if (videoAspect == 0) setAlpha(0f);
             target = new Target(texture);
             if (videoFrameRate > 0f) target.setFrameRate(videoFrameRate);
             Consumer<Target> action = ready;
