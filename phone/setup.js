@@ -51,21 +51,23 @@ function configure() {
       : "http://192.168.1.10:8096";
   byId("guide").placeholder = "https://example.com/guide.xml";
 }
-function validUrl(value, allowDefaultHttp) {
+function validUrl(value, server) {
   const trimmed = value.trim();
   if (!trimmed) return false;
   const candidate =
-    allowDefaultHttp && !trimmed.includes("://")
-      ? "http://" + trimmed
-      : trimmed;
+    server && !trimmed.includes("://") ? "http://" + trimmed : trimmed;
   try {
     const url = new URL(candidate);
-    return url.protocol === "http:" || url.protocol === "https:";
+    return (
+      (url.protocol === "http:" || url.protocol === "https:") &&
+      (!server || (!url.username && !url.password && !/[?#]/.test(candidate)))
+    );
   } catch {
     return false;
   }
 }
 function finish(message) {
+  form.inert = false;
   form.reset();
   form.replaceChildren(byId("message"));
   byId("message").textContent = message;
@@ -79,14 +81,14 @@ function download(file) {
   form.append(link);
   link.click();
 }
-let pending = false;
-async function send(cancel) {
-  if (pending) return;
+async function send(action) {
+  const cancel = action === "cancel";
+  if (form.inert) return;
   const choice = backup ? "backup" : method.value;
   if (!cancel) {
     const playlist = choice === "playlist";
     if (choice === "backup" || choice === "restore") {
-      if (pin.value && !validPin(pin.value)) {
+      if (action !== "skip" && !pin.disabled && !validPin(pin.value)) {
         byId("message").textContent = "Enter a 4–8 digit PIN.";
         pin.focus();
         return;
@@ -94,7 +96,7 @@ async function send(cancel) {
     } else if (!validUrl(byId("address").value, !playlist)) {
       byId("message").textContent = playlist
         ? "Enter an HTTP or HTTPS playlist URL."
-        : "Enter a valid server address.";
+        : "Enter an HTTP or HTTPS server address without credentials, a query, or a fragment.";
       byId("address").focus();
       return;
     }
@@ -109,15 +111,15 @@ async function send(cancel) {
     }
     byId("message").textContent = "";
   }
-  pending = true;
   const data = { method: cancel ? "cancel" : choice };
   try {
-    if (!cancel && backup) data.pin = pin.value;
-    else if (!cancel)
+    if (backup && action === "submit") data.pin = pin.value;
+    else if (!cancel && !backup)
       for (const field of sourceFields) {
         if (!field.disabled)
           data[field.id] = field.type === "file" ? restoreFile : field.value;
       }
+    form.inert = true;
     const response = await fetch("/finish", {
       method: "POST",
       headers: {
@@ -153,7 +155,7 @@ async function send(cancel) {
         "Download interrupted. Try again or scan a new code.";
     else finish("Check your TV. If setup did not continue, scan a new code.");
   } finally {
-    pending = false;
+    form.inert = false;
   }
 }
 let source = method.value;
@@ -197,13 +199,10 @@ fileInput.onchange = async () => {
 };
 form.onsubmit = (e) => {
   e.preventDefault();
-  send(false);
+  send("submit");
 };
-byId("skip").onclick = () => {
-  pin.value = "";
-  send(false);
-};
-byId("cancel").onclick = () => send(true);
+byId("skip").onclick = () => send("skip");
+byId("cancel").onclick = () => send("cancel");
 configure();
 if (backup) {
   byId("title").textContent = "Back up profiles";

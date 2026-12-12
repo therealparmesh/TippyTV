@@ -197,7 +197,10 @@ func setupHandler(origin, token string, profiles []byte, result chan<- submissio
 			}
 			form = submission{Method: "restore", Profiles: restored}
 		case form.Method == "quick", form.Method == "jellyfin", form.Method == "xtream", form.Method == "playlist":
-			if strings.TrimSpace(form.Address) == "" || ((form.Method == "xtream" || form.Method == "playlist") && strings.TrimSpace(form.Name) == "") || ((form.Method == "jellyfin" || form.Method == "xtream") && strings.TrimSpace(form.User) == "") || (form.Method == "xtream" && form.Password == "") {
+			if strings.TrimSpace(form.Address) == "" ||
+				((form.Method == "xtream" || form.Method == "playlist") && strings.TrimSpace(form.Name) == "") ||
+				((form.Method == "jellyfin" || form.Method == "xtream") && strings.TrimSpace(form.User) == "") ||
+				(form.Method == "xtream" && form.Password == "") {
 				http.Error(w, "Complete the required fields.", 400)
 				return
 			}
@@ -291,7 +294,16 @@ func run() error {
 		page = "/backup"
 	}
 	result := make(chan submission, 1)
-	server := http.Server{Handler: setupHandler(origin, token, profiles, result), ReadHeaderTimeout: 4 * time.Second, ReadTimeout: 8 * time.Second, WriteTimeout: 8 * time.Second, IdleTimeout: 6 * time.Second, MaxHeaderBytes: 8192, ErrorLog: log.New(io.Discard, "", 0), TLSConfig: &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}}
+	server := http.Server{
+		Handler:           setupHandler(origin, token, profiles, result),
+		ReadHeaderTimeout: 4 * time.Second,
+		ReadTimeout:       8 * time.Second,
+		WriteTimeout:      8 * time.Second,
+		IdleTimeout:       6 * time.Second,
+		MaxHeaderBytes:    8192,
+		ErrorLog:          log.New(io.Discard, "", 0),
+		TLSConfig:         &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12},
+	}
 	stopped := make(chan error, 1)
 	go func() { stopped <- server.ServeTLS(ln, "", "") }()
 	output := json.NewEncoder(os.Stdout)

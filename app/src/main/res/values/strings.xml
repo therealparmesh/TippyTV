@@ -252,14 +252,14 @@
     <string name="phone_setup">Set up with your phone</string>
     <string
     name="phone_consent"
-  >Create a secure address for this TV. Lancert publishes its local IP in DNS. By continuing, you agree to the Lancert and Let’s Encrypt terms (lancert.dev/terms and letsencrypt.org/repository). Your login goes directly to this TV.</string>
+  >Create a secure address for this TV. Lancert publishes its local IP in DNS. By continuing, you agree to the Lancert and Let’s Encrypt terms (lancert.dev/terms and letsencrypt.org/repository). Your profile details go directly to this TV.</string>
     <string name="phone_start">Continue</string>
     <string
     name="phone_preparing"
   >Preparing a secure connection… The first setup can take a few minutes.</string>
     <string
     name="phone_scan"
-  >On the same Wi-Fi, scan this code with your phone. It expires in 15 minutes.</string>
+  >Scan this code with a phone on the same network. It expires in 15 minutes.</string>
     <string
     name="phone_expired"
   >Phone setup expired. Open it again for a new code.</string>

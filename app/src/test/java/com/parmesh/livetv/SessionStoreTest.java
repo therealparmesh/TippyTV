@@ -3,6 +3,7 @@ package com.parmesh.livetv;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 import android.content.SharedPreferences;
@@ -15,56 +16,45 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 public class SessionStoreTest {
+    private static Jellyfin.Session account(String user) {
+        return new Jellyfin.Session("https://tv.test", "token", user, "device");
+    }
+
+    @Test
+    public void restoreRejectsUnusableSignInsAndIncompleteXtreamProfiles() {
+        SessionStore.validateBackupProfile(account("user"));
+        var broken = new Jellyfin.Session("https://tv.test", "bad\ntoken", "user", "device");
+        assertThrows(
+                IllegalArgumentException.class, () -> SessionStore.validateBackupProfile(broken));
+        var playlist =
+                new Jellyfin.Session(
+                        "",
+                        "",
+                        "f117f990-0578-4e12-a7dd-66da96c9ff5c",
+                        "",
+                        "Home",
+                        "https://tv.test/channels.m3u",
+                        "",
+                        true);
+        assertThrows(
+                IllegalArgumentException.class, () -> SessionStore.validateBackupProfile(playlist));
+    }
+
     @Test
     public void staleSaveCannotOverrideNewerProfileAcrossActivityInstances() throws Exception {
         MemoryPrefs prefs = new MemoryPrefs();
         SessionStore oldActivityStore = new SessionStore(prefs);
         SessionStore newActivityStore = new SessionStore(prefs);
-        assertTrue(
-                newActivityStore.saveBlob(
-                        "profile-b", "iv:b", "Profile B", "https://b.test", false, () -> true));
-
-        CountDownLatch encryptionDone = new CountDownLatch(1);
-        CountDownLatch allowCommit = new CountDownLatch(1);
-        CountDownLatch saveFinished = new CountDownLatch(1);
-        AtomicBoolean stillValid = new AtomicBoolean(true);
-        AtomicBoolean saved = new AtomicBoolean(true);
-
-        Thread staleSave =
-                new Thread(
-                        () -> {
-                            try {
-                                encryptionDone.countDown();
-                                assertTrue(allowCommit.await(5, TimeUnit.SECONDS));
-                                saved.set(
-                                        oldActivityStore.saveBlob(
-                                                "profile-a",
-                                                "iv:a",
-                                                "Profile A",
-                                                "https://a.test",
-                                                false,
-                                                stillValid::get));
-                            } catch (Exception e) {
-                                throw new AssertionError(e);
-                            } finally {
-                                saveFinished.countDown();
-                            }
-                        });
-        staleSave.start();
-        assertTrue(encryptionDone.await(5, TimeUnit.SECONDS));
-
-        // User switches profile or destroys the old activity before its save commits.
-        stillValid.set(false);
-        allowCommit.countDown();
-        assertTrue(saveFinished.await(5, TimeUnit.SECONDS));
-
-        assertFalse(saved.get());
-        assertEquals("profile-b", newActivityStore.activeId());
-        assertNull(prefs.getString("profile.profile-a", null));
+        var first = account("a");
+        var second = account("b");
+        assertTrue(newActivityStore.saveBlob(second, "iv:b", () -> true));
+        // The earlier encryption completes after its activity was destroyed.
+        assertFalse(oldActivityStore.saveBlob(first, "iv:a", () -> false));
+        assertEquals(SessionStore.profileId(second), newActivityStore.activeId());
+        assertNull(prefs.getString("profile." + SessionStore.profileId(first), null));
     }
 
     @Test
@@ -72,14 +62,14 @@ public class SessionStoreTest {
         MemoryPrefs prefs = new MemoryPrefs();
         SessionStore storeA = new SessionStore(prefs);
         SessionStore storeB = new SessionStore(prefs);
-        assertTrue(storeA.saveBlob("id-1", "iv:1", "One", "https://one.test", false, () -> true));
-        assertTrue(storeA.saveBlob("id-2", "iv:2", "Two", "https://two.test", false, () -> true));
+        var original = account("original");
+        assertTrue(storeA.saveBlob(original, "iv:1", () -> true));
 
         for (int round = 0; round < 50; round++) {
-            String target = "race-" + round;
-            assertTrue(
-                    storeA.saveBlob(target, "iv:r", "Race", "https://r.test", false, () -> true));
-            assertTrue(storeA.activate("id-1"));
+            var session = account("race-" + round);
+            String target = SessionStore.profileId(session);
+            assertTrue(storeA.saveBlob(session, "iv:r", () -> true));
+            assertTrue(storeA.activate(SessionStore.profileId(original)));
 
             CountDownLatch ready = new CountDownLatch(2);
             CountDownLatch go = new CountDownLatch(1);

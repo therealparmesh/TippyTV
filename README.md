@@ -35,9 +35,9 @@ The TV hosts the HTTPS form and keeps its certificate keys locally. First-time s
 
 ### Back up and restore profiles
 
-Choose **Profile → Back up profiles → Continue**, then scan the QR code. Set a 4–8 digit PIN and choose **Download backup** to save your profiles, sign-ins, and Xtream and playlist favorites to a file on your phone. The PIN keeps casual viewers out of the file, so store it somewhere private. Choose **Skip PIN** to save the file without one.
+Choose **Profile → Back up profiles → Continue**, then scan the QR code. Set a 4–8 digit PIN and choose **Download backup** to save your profiles, sign-ins, and Xtream and playlist favorites to a file on your phone. Keep the file private. **Skip PIN** saves it without encryption, so anyone with the file can read your sign-ins.
 
-To restore, choose **Set up with your phone** on the TV’s first screen or under **Profile → Switch profile**, then choose **Restore a backup** on the phone and pick the file. Enter the PIN if prompted. Matching profiles are updated, favorites are merged, and the profile that was active at backup opens. A fresh TV downloads its channel lineup and guide from the source.
+To restore, choose **Set up with your phone** on the TV’s first screen or under **Profile → Switch profile**, then choose **Restore a backup** on the phone and pick the file. Enter the PIN if prompted. Matching profiles are updated, favorites are merged, and the profile that was active at backup opens. A fresh TV downloads its channel lineup and guide from the source. If a Jellyfin sign-in has expired or you signed out after making the backup, sign in again.
 
 ## Watch live TV
 
@@ -66,7 +66,7 @@ With **Profile → Low-quality content filter** enabled, TippyTV hides channels 
 - **The TV is refreshing channels.** You can browse and tune from the last saved lineup while TippyTV checks for changes. A failed refresh keeps that lineup available. Returning to the app retries a failed refresh, or you can choose **Profile → Refresh channels**. If an Xtream provider previously supplied categories and its category request fails, you’ll see **Refresh needed** and can keep browsing the saved groups. A successful refresh removes channels that are gone. Signing out, removing the profile, or revoked Jellyfin access clears the saved lineup.
 - **Channels load from scratch.** A new profile, an evicted cache, or a compressed lineup over the 25 MiB per-profile cache limit requires a fresh download.
 - **The guide is empty.** Check that your provider has listings for the selected time. For Xtream and M3U, the channel's `epg_channel_id` or `tvg-id` must match the XMLTV channel ID. Listings load as you browse and stay in memory while the app runs.
-- **The stream stopped.** Use **Try again** in playback. For Jellyfin, TippyTV automatically requests a compatible H.264/AAC stream if the TV's hardware decoder rejects a channel; you can also choose **Compatible** in playback or hold **Select** on the channel and choose **Try a compatible stream** if your server permits it.
+- **The stream stopped.** TippyTV tries to reconnect when the picture freezes, even if the audio keeps playing. If playback fails, choose **Try again**. For Jellyfin, TippyTV automatically requests a compatible H.264/AAC stream if the TV's hardware decoder rejects a channel; you can also choose **Compatible** in playback or hold **Select** on the channel and choose **Try a compatible stream** if your server permits it.
 - **The source won't connect.** Check the host and port, and grant local network access if prompted. A `.local` hostname needs multicast DNS on the network.
 - **The phone setup page won't open.** Check that both devices are on the same network. Guest network isolation, a VPN, or DNS rebinding protection can block access. Use **Try again** on the TV or finish setup with the remote.
 
