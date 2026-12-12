@@ -9,6 +9,7 @@ final class PlaybackProgress {
     private long lastProgressAt;
     private double lastPosition = Double.NaN;
     private boolean advanced;
+    private boolean video;
 
     PlaybackProgress(long now) {
         lastProgressAt = now;
@@ -22,12 +23,18 @@ final class PlaybackProgress {
         return advanced;
     }
 
-    void sample(double position, long now) {
+    boolean sample(long frames, double radioPosition, long now) {
+        // A failed decoder can drop the video track while audio continues to advance.
+        // Wait for motion before committing to video. Radio artwork can arrive before audio.
+        if (frames > 1 && !Double.isFinite(radioPosition)) video = true;
+        double position = video ? frames : radioPosition;
+        if (!Double.isFinite(position)) return false;
         if (position != lastPosition) {
             if (Double.isFinite(lastPosition)) advanced = true;
             lastPosition = position;
             lastProgressAt = now;
         }
+        return true;
     }
 
     boolean stalled(long now, boolean paused) {

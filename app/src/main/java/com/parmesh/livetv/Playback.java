@@ -527,14 +527,13 @@ final class Playback {
                         surface.frameRate(
                                 targetFrameRate(fullscreen, slot == primary, opened.fps()));
                         long now = SystemClock.elapsedRealtime();
-                        double position = opened.radioPosition();
-                        if (!Double.isFinite(position) && surface.frames > firstFrame)
-                            position = surface.frames;
                         boolean live =
                                 (state & 4) != 0
                                         && (state & 2) == 0
-                                        && Double.isFinite(position);
-                        if (live) progress.sample(position, now);
+                                        && progress.sample(
+                                                surface.frames - firstFrame,
+                                                opened.radioPosition(),
+                                                now);
                         if ((state & 1) != 0) {
                             if ((state & 8) != 0) {
                                 if (!slot.fallback && slot.api instanceof Jellyfin)
@@ -562,10 +561,7 @@ final class Playback {
                             }
                             return;
                         }
-                        if (live
-                                && slot.playWhenReady
-                                && progress.advanced()
-                                && !slot.hasPlayed) {
+                        if (live && slot.playWhenReady && progress.advanced() && !slot.hasPlayed) {
                             // Let mpv use the larger cushion for any subsequent underrun.
                             slot.hasPlayed = true;
                             opened.useRecoveryBuffer();
