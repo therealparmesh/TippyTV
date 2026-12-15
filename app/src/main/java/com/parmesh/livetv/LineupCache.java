@@ -44,12 +44,11 @@ final class LineupCache {
     // AtomicFile requires per-file coordination and ownership across activity instances.
     private static final ConcurrentHashMap<String, FileSlot> SLOTS = new ConcurrentHashMap<>();
     private static final ExecutorService CLEANUP =
-            Executors.newSingleThreadExecutor(
-                    runnable -> {
-                        Thread thread = new Thread(runnable, "lineup-cleanup");
-                        thread.setDaemon(true);
-                        return thread;
-                    });
+            Executors.newSingleThreadExecutor(runnable -> {
+                Thread thread = new Thread(runnable, "lineup-cleanup");
+                thread.setDaemon(true);
+                return thread;
+            });
     private final AtomicFile file;
     private final FileSlot slot;
     private final long token;
@@ -184,8 +183,7 @@ final class LineupCache {
         }
     }
 
-    private void encode(
-            List<Channels.Channel> channels, TvSource source, DataOutputStream data)
+    private void encode(List<Channels.Channel> channels, TvSource source, DataOutputStream data)
             throws IOException {
         data.writeInt(~channels.size());
         for (int i = 0; i < channels.size(); i++) {

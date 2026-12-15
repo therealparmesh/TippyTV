@@ -300,22 +300,21 @@ public class PlaylistSourceTest {
         CountDownLatch finished = new CountDownLatch(1);
 
         Thread loader =
-                new Thread(
-                        () -> {
-                            synchronized (lock) {
-                                int stamp = validity.stamp();
-                                validity.reset();
-                                entered.countDown();
-                                try {
-                                    assertTrue(invalidated.await(5, TimeUnit.SECONDS));
-                                } catch (InterruptedException e) {
-                                    Thread.currentThread().interrupt();
-                                }
-                                // Even though markLoaded sets a future expiry, stamp is stale.
-                                validity.markLoaded(ids, stamp, 5_000);
-                            }
-                            finished.countDown();
-                        });
+                new Thread(() -> {
+                    synchronized (lock) {
+                        int stamp = validity.stamp();
+                        validity.reset();
+                        entered.countDown();
+                        try {
+                            assertTrue(invalidated.await(5, TimeUnit.SECONDS));
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                        }
+                        // Even though markLoaded sets a future expiry, stamp is stale.
+                        validity.markLoaded(ids, stamp, 5_000);
+                    }
+                    finished.countDown();
+                });
         loader.start();
         assertTrue(entered.await(5, TimeUnit.SECONDS));
         validity.invalidate();

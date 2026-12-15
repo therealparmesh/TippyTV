@@ -427,51 +427,48 @@ final class Playback {
                 recovering ? Status.RECONNECTING : fallback ? Status.COMPATIBLE : Status.TUNING;
         changed.run();
         boolean small = slot == secondary;
-        slot.tuner.execute(
-                () -> {
+        slot.tuner.execute(() -> {
+            if (slot.generation != generation) return;
+            Jellyfin.Stream opened;
+            try {
+                opened = api.open(channel, fallback, small, refreshSource);
+            } catch (Exception error) {
+                ui.post(() -> {
                     if (slot.generation != generation) return;
-                    Jellyfin.Stream opened;
-                    try {
-                        opened = api.open(channel, fallback, small, refreshSource);
-                    } catch (Exception error) {
-                        ui.post(
-                                () -> {
-                                    if (slot.generation != generation) return;
-                                    if (!fallback && error instanceof Jellyfin.NoCompatibleStream) {
-                                        request(slot, api, channel, true, recovering);
-                                    } else if (recovering
-                                            && error instanceof IOException
-                                            && !(error instanceof Jellyfin.NoCompatibleStream)
-                                            && (!(error instanceof Jellyfin.HttpFailure http)
-                                                    || http.status == 408
-                                                    || http.status == 429
-                                                    || http.status >= 500)) {
-                                        reconnectLater(slot, MAX_RETRY_MS);
-                                    } else {
-                                        slot.status = Status.TUNE_FAILED;
-                                        if (slot == primary) focus.abandon();
-                                        changed.run();
-                                    }
-                                });
-                        return;
+                    if (!fallback && error instanceof Jellyfin.NoCompatibleStream) {
+                        request(slot, api, channel, true, recovering);
+                    } else if (recovering
+                            && error instanceof IOException
+                            && !(error instanceof Jellyfin.NoCompatibleStream)
+                            && (!(error instanceof Jellyfin.HttpFailure http)
+                                    || http.status == 408
+                                    || http.status == 429
+                                    || http.status >= 500)) {
+                        reconnectLater(slot, MAX_RETRY_MS);
+                    } else {
+                        slot.status = Status.TUNE_FAILED;
+                        if (slot == primary) focus.abandon();
+                        changed.run();
                     }
-                    if (slot.generation != generation) {
-                        api.close(opened);
-                        return;
-                    }
-                    ui.post(
-                            () -> {
-                                if (slot.generation != generation) {
-                                    slot.tuner.execute(() -> api.close(opened));
-                                    return;
-                                }
-                                try {
-                                    start(slot, opened, generation);
-                                } catch (RuntimeException error) {
-                                    streamFailed(slot);
-                                }
-                            });
                 });
+                return;
+            }
+            if (slot.generation != generation) {
+                api.close(opened);
+                return;
+            }
+            ui.post(() -> {
+                if (slot.generation != generation) {
+                    slot.tuner.execute(() -> api.close(opened));
+                    return;
+                }
+                try {
+                    start(slot, opened, generation);
+                } catch (RuntimeException error) {
+                    streamFailed(slot);
+                }
+            });
+        });
     }
 
     private void start(Slot slot, Jellyfin.Stream stream, long generation) {

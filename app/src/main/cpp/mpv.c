@@ -1,11 +1,11 @@
+#include "client.h"
+#include <android/log.h>
 #include <jni.h>
-#include <stdint.h>
-#include <stdlib.h>
-#include <stdio.h>
 #include <locale.h>
 #include <math.h>
-#include <android/log.h>
-#include "client.h"
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
 
 // FFmpeg's Android API uses opaque JVM/context pointers.
 extern int av_jni_set_java_vm(void *, void *);

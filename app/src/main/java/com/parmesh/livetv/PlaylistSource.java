@@ -317,11 +317,10 @@ final class PlaylistSource implements TvSource {
         Map<String, String> categories = liveCategories(endpoint, hadCategories, cancel);
         Map<String, List<String>> singletonGroups = new HashMap<>(categories.size() * 2);
         Map<String, Boolean> adultGroups = new HashMap<>(categories.size() * 2);
-        categories.forEach(
-                (cid, group) -> {
-                    singletonGroups.put(cid, List.of(group));
-                    adultGroups.put(cid, Channels.adultGroup(group));
-                });
+        categories.forEach((cid, group) -> {
+            singletonGroups.put(cid, List.of(group));
+            adultGroups.put(cid, Channels.adultGroup(group));
+        });
         HttpUrl streamBase =
                 playlist.resolve("live/")
                         .newBuilder()
@@ -628,19 +627,17 @@ final class PlaylistSource implements TvSource {
         Map<String, ?> favorites = stars.getAll();
         Set<String> ids = new HashSet<>();
         List<Channels.Channel> channels = new ArrayList<>(loaded.size());
-        loaded.forEach(
-                (id, entry) -> {
-                    if (!profile.guide().isEmpty() && !entry.guide().isEmpty())
-                        ids.add(entry.guide());
-                    channels.add(
-                            new Channels.Channel(
-                                    id,
-                                    entry.name(),
-                                    entry.number(),
-                                    entry.name().equals(favorites.get(id)),
-                                    entry.adult(),
-                                    entry.categories()));
-                });
+        loaded.forEach((id, entry) -> {
+            if (!profile.guide().isEmpty() && !entry.guide().isEmpty()) ids.add(entry.guide());
+            channels.add(
+                    new Channels.Channel(
+                            id,
+                            entry.name(),
+                            entry.number(),
+                            entry.name().equals(favorites.get(id)),
+                            entry.adult(),
+                            entry.categories()));
+        });
         entries = loaded;
         if (!ids.equals(guideIds)) guideIds = ids;
         return channels;
@@ -779,13 +776,12 @@ final class PlaylistSource implements TvSource {
                 horizon = --horizonDays == 0 ? nearHorizon : now + horizonDays * 86_400_000L;
                 for (var it = rows.values().iterator(); it.hasNext(); ) {
                     List<Channels.Program> list = it.next();
-                    list.removeIf(
-                            p -> {
-                                if (p.start() < horizon) return false;
-                                totalPrograms--;
-                                totalChars -= p.title().length() + p.description().length();
-                                return true;
-                            });
+                    list.removeIf(p -> {
+                        if (p.start() < horizon) return false;
+                        totalPrograms--;
+                        totalChars -= p.title().length() + p.description().length();
+                        return true;
+                    });
                     if (list.isEmpty()) it.remove();
                 }
             }

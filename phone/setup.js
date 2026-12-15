@@ -9,15 +9,7 @@ const submit = form.querySelector('button[type="submit"]');
 const pin = byId("pin");
 const fileInput = byId("backup");
 let restoreFile;
-const sourceFields = [
-  "name",
-  "address",
-  "user",
-  "password",
-  "guide",
-  "backup",
-  "pin",
-].map(byId);
+const sourceFields = ["name", "address", "user", "password", "guide", "backup", "pin"].map(byId);
 const validPin = (value) => /^[0-9]{4,8}$/.test(value);
 function configure() {
   const playlist = method.value === "playlist",
@@ -54,8 +46,7 @@ function configure() {
 function validUrl(value, server) {
   const trimmed = value.trim();
   if (!trimmed) return false;
-  const candidate =
-    server && !trimmed.includes("://") ? "http://" + trimmed : trimmed;
+  const candidate = server && !trimmed.includes("://") ? "http://" + trimmed : trimmed;
   try {
     const url = new URL(candidate);
     return (
@@ -100,11 +91,7 @@ async function send(action) {
       byId("address").focus();
       return;
     }
-    if (
-      playlist &&
-      byId("guide").value.trim() &&
-      !validUrl(byId("guide").value, false)
-    ) {
+    if (playlist && byId("guide").value.trim() && !validUrl(byId("guide").value, false)) {
       byId("message").textContent = "Enter an HTTP or HTTPS guide URL.";
       byId("guide").focus();
       return;
@@ -116,8 +103,7 @@ async function send(action) {
     if (backup && action === "submit") data.pin = pin.value;
     else if (!cancel && !backup)
       for (const field of sourceFields) {
-        if (!field.disabled)
-          data[field.id] = field.type === "file" ? restoreFile : field.value;
+        if (!field.disabled) data[field.id] = field.type === "file" ? restoreFile : field.value;
       }
     form.inert = true;
     const response = await fetch("/finish", {
@@ -139,10 +125,8 @@ async function send(action) {
       );
     else if (response.ok && backup) {
       download(await response.blob());
-    } else if (response.ok)
-      finish("Continue on your TV. You can close this page.");
-    else if (response.status === 413)
-      byId("message").textContent = "Backup exceeds 4 MiB.";
+    } else if (response.ok) finish("Continue on your TV. You can close this page.");
+    else if (response.status === 413) byId("message").textContent = "Backup exceeds 4 MiB.";
     else if (response.status === 400)
       byId("message").textContent =
         choice === "restore"
@@ -151,8 +135,7 @@ async function send(action) {
     else finish("Scan a new code on your TV to start again.");
   } catch {
     if (backup && !cancel)
-      byId("message").textContent =
-        "Download interrupted. Try again or scan a new code.";
+      byId("message").textContent = "Download interrupted. Try again or scan a new code.";
     else finish("Check your TV. If setup did not continue, scan a new code.");
   } finally {
     form.inert = false;
@@ -184,17 +167,13 @@ fileInput.onchange = async () => {
   try {
     const parsed = JSON.parse(await file.text());
     if (file !== fileInput.files[0]) return;
-    if (
-      parsed?.tippytv !== 1 ||
-      !(parsed.data || Array.isArray(parsed.profiles))
-    )
+    if (parsed?.tippytv !== 1 || !(parsed.data || Array.isArray(parsed.profiles)))
       throw new Error();
     restoreFile = parsed;
     configure();
     if (!pin.disabled) pin.focus();
   } catch {
-    if (file === fileInput.files[0])
-      byId("message").textContent = "Choose a TippyTV backup file.";
+    if (file === fileInput.files[0]) byId("message").textContent = "Choose a TippyTV backup file.";
   }
 };
 form.onsubmit = (e) => {

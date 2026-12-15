@@ -1904,44 +1904,38 @@ public final class MainActivity extends ComponentActivity {
         int generation = guideGeneration;
         TvSource server = api;
         guideBusy = true;
-        guide.execute(
-                () -> {
-                    try {
-                        boolean available = !probe || server.hasGuide(window, GUIDE_HOURS);
-                        Map<String, List<Channels.Program>> result =
-                                available ? server.programs(ids, window, GUIDE_HOURS) : Map.of();
-                        ui.post(
-                                () -> {
-                                    if (destroyed || api != server) return;
-                                    guideBusy = false;
-                                    if (generation != guideGeneration) {
-                                        scheduleGuide();
-                                        return;
-                                    }
-                                    long time = SystemClock.elapsedRealtime();
-                                    if (probe) guideCheckedUntil = time + GuideCache.FRESH;
-                                    if (!available) noGuideUntil = time + GuideCache.FRESH;
-                                    else
-                                        result.forEach(
-                                                (id, programs) ->
-                                                        epg.put(window, id, programs, time));
-                                    refreshGuideDisplay();
-                                    if (available) scheduleGuide();
-                                });
-                    } catch (Exception | OutOfMemoryError failure) {
-                        ui.post(
-                                () -> {
-                                    if (destroyed || api != server) return;
-                                    guideBusy = false;
-                                    if (generation != guideGeneration) {
-                                        scheduleGuide();
-                                        return;
-                                    }
-                                    guideBackoffUntil = SystemClock.elapsedRealtime() + 15_000;
-                                    refreshGuideDisplay();
-                                });
+        guide.execute(() -> {
+            try {
+                boolean available = !probe || server.hasGuide(window, GUIDE_HOURS);
+                Map<String, List<Channels.Program>> result =
+                        available ? server.programs(ids, window, GUIDE_HOURS) : Map.of();
+                ui.post(() -> {
+                    if (destroyed || api != server) return;
+                    guideBusy = false;
+                    if (generation != guideGeneration) {
+                        scheduleGuide();
+                        return;
                     }
+                    long time = SystemClock.elapsedRealtime();
+                    if (probe) guideCheckedUntil = time + GuideCache.FRESH;
+                    if (!available) noGuideUntil = time + GuideCache.FRESH;
+                    else result.forEach((id, programs) -> epg.put(window, id, programs, time));
+                    refreshGuideDisplay();
+                    if (available) scheduleGuide();
                 });
+            } catch (Exception | OutOfMemoryError failure) {
+                ui.post(() -> {
+                    if (destroyed || api != server) return;
+                    guideBusy = false;
+                    if (generation != guideGeneration) {
+                        scheduleGuide();
+                        return;
+                    }
+                    guideBackoffUntil = SystemClock.elapsedRealtime() + 15_000;
+                    refreshGuideDisplay();
+                });
+            }
+        });
     }
 
     private void refreshGuideDisplay() {
@@ -2048,20 +2042,16 @@ public final class MainActivity extends ComponentActivity {
                 int generation = guideGeneration;
                 int started = revision;
                 request =
-                        guide.submit(
-                                () -> {
-                                    try {
-                                        var programs =
-                                                server.programs(
-                                                                List.of(channel.id()),
-                                                                from,
-                                                                GUIDE_HOURS)
-                                                        .get(channel.id());
-                                        ui.post(() -> complete(started, generation, programs));
-                                    } catch (Exception | OutOfMemoryError failure) {
-                                        ui.post(() -> complete(started, generation, null));
-                                    }
-                                });
+                        guide.submit(() -> {
+                            try {
+                                var programs =
+                                        server.programs(List.of(channel.id()), from, GUIDE_HOURS)
+                                                .get(channel.id());
+                                ui.post(() -> complete(started, generation, programs));
+                            } catch (Exception | OutOfMemoryError failure) {
+                                ui.post(() -> complete(started, generation, null));
+                            }
+                        });
             }
 
             private void complete(int started, int generation, List<Channels.Program> programs) {
@@ -2473,14 +2463,12 @@ public final class MainActivity extends ComponentActivity {
                                                         : R.string.signed_out_locally);
                             }
                             String result = message;
-                            ui.post(
-                                    () -> {
-                                        if (destroyed
-                                                || api != null
-                                                || accountGeneration != generation) return;
-                                        signingOut = false;
-                                        showLogin(result);
-                                    });
+                            ui.post(() -> {
+                                if (destroyed || api != null || accountGeneration != generation)
+                                    return;
+                                signingOut = false;
+                                showLogin(result);
+                            });
                         }
                         : null);
         releaseMediaSession();

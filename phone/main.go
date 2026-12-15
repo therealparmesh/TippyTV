@@ -147,7 +147,7 @@ func setupHandler(origin, token string, profiles []byte, result chan<- submissio
 				return
 			}
 			w.Header().Set("Content-Type", map[string]string{"index.html": "text/html; charset=utf-8", "setup.js": "text/javascript", "style.css": "text/css", "darcula.css": "text/css"}[file])
-			w.Write(data)
+			_, _ = w.Write(data)
 			return
 		}
 		if r.Method != "POST" || r.URL.Path != "/finish" {
@@ -155,19 +155,19 @@ func setupHandler(origin, token string, profiles []byte, result chan<- submissio
 			return
 		}
 		if r.Header.Get("Origin") != origin || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+token)) != 1 {
-			http.Error(w, "Scan the code on the TV again.", 403)
+			http.Error(w, "Scan the code on the TV again.", http.StatusForbidden)
 			return
 		}
 		kind, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 		if kind != "application/json" {
-			http.Error(w, "Invalid form", 415)
+			http.Error(w, "Invalid form", http.StatusUnsupportedMediaType)
 			return
 		}
 		var form submission
 		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBackupBytes+4096))
 		dec.DisallowUnknownFields()
 		if dec.Decode(&form) != nil || dec.Decode(&struct{}{}) != io.EOF {
-			http.Error(w, "Invalid form", 400)
+			http.Error(w, "Invalid form", http.StatusBadRequest)
 			return
 		}
 		var file []byte
@@ -176,12 +176,12 @@ func setupHandler(origin, token string, profiles []byte, result chan<- submissio
 			form = submission{Method: "cancel"}
 		case profiles != nil:
 			if form.Method != "backup" || (form.PIN != "" && !validPIN(form.PIN)) {
-				http.Error(w, "Enter a 4–8 digit PIN.", 400)
+				http.Error(w, "Enter a 4–8 digit PIN.", http.StatusBadRequest)
 				return
 			}
 			var err error
 			if file, err = sealBackup(profiles, form.PIN); err != nil {
-				http.Error(w, "Backup unavailable", 500)
+				http.Error(w, "Backup unavailable", http.StatusInternalServerError)
 				return
 			}
 			if len(file) > maxBackupBytes {
@@ -192,7 +192,7 @@ func setupHandler(origin, token string, profiles []byte, result chan<- submissio
 		case form.Method == "restore":
 			restored, err := openBackup(form.Backup, form.PIN)
 			if err != nil {
-				http.Error(w, "Check the backup file and PIN.", 400)
+				http.Error(w, "Check the backup file and PIN.", http.StatusBadRequest)
 				return
 			}
 			form = submission{Method: "restore", Profiles: restored}
@@ -201,16 +201,16 @@ func setupHandler(origin, token string, profiles []byte, result chan<- submissio
 				((form.Method == "xtream" || form.Method == "playlist") && strings.TrimSpace(form.Name) == "") ||
 				((form.Method == "jellyfin" || form.Method == "xtream") && strings.TrimSpace(form.User) == "") ||
 				(form.Method == "xtream" && form.Password == "") {
-				http.Error(w, "Complete the required fields.", 400)
+				http.Error(w, "Complete the required fields.", http.StatusBadRequest)
 				return
 			}
 			form.PIN, form.Backup, form.Profiles = "", nil, nil
 		default:
-			http.Error(w, "Unknown sign-in method", 400)
+			http.Error(w, "Unknown sign-in method", http.StatusBadRequest)
 			return
 		}
 		if !used.CompareAndSwap(false, true) {
-			http.Error(w, "Setup already closed.", 410)
+			http.Error(w, "Setup already closed.", http.StatusGone)
 			return
 		}
 		if file != nil {
@@ -248,7 +248,7 @@ func run() error {
 		profiles = nil
 	}
 	// A lost parent must release the socket even during issuance.
-	go func() { io.Copy(io.Discard, input); os.Exit(0) }()
+	go func() { _, _ = io.Copy(io.Discard, input); os.Exit(0) }()
 	var details bytes.Buffer
 	args := []string{"lancert", "--config-dir", os.Args[2], "--accept-terms", "--dns-server", net.JoinHostPort(os.Args[3], "53"), ip.String()}
 	provisioned := make(chan error, 1)
@@ -282,7 +282,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	defer ln.Close()
+	defer func() { _ = ln.Close() }()
 	origin := "https://" + net.JoinHostPort(host, fmt.Sprint(ln.Addr().(*net.TCPAddr).Port))
 	nonce := make([]byte, 32)
 	if _, err = rand.Read(nonce); err != nil {
@@ -315,11 +315,11 @@ func run() error {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		if err := server.Shutdown(ctx); err != nil {
-			server.Close()
+			_ = server.Close()
 		}
 		return output.Encode(form)
 	case <-time.After(15 * time.Minute):
-		server.Close()
+		_ = server.Close()
 		return output.Encode(map[string]string{"method": "expired"})
 	case err := <-stopped:
 		return err

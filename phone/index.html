@@ -26,12 +26,7 @@
         <label hidden>Profile name<input id="name" maxlength="160" /></label>
         <label hidden
           ><span id="addressLabel">Server address</span
-          ><input
-            id="address"
-            required
-            inputmode="url"
-            autocapitalize="none"
-            spellcheck="false"
+          ><input id="address" required inputmode="url" autocapitalize="none" spellcheck="false"
         /></label>
         <label hidden
           >Username<input
@@ -41,10 +36,7 @@
             autocomplete="username"
         /></label>
         <label hidden
-          >Password<input
-            id="password"
-            type="password"
-            autocomplete="current-password"
+          >Password<input id="password" type="password" autocomplete="current-password"
         /></label>
         <label hidden
           >Guide URL or Gist (optional)<input
@@ -54,27 +46,19 @@
             spellcheck="false"
         /></label>
         <label hidden
-          >Backup file<input
-            id="backup"
-            type="file"
-            accept=".json,application/json"
+          >Backup file<input id="backup" type="file" accept=".json,application/json"
         /></label>
         <label hidden
           ><span id="pinLabel">Backup PIN</span
-          ><input
-            id="pin"
-            type="password"
-            inputmode="numeric"
-            maxlength="8"
-            autocomplete="off"
+          ><input id="pin" type="password" inputmode="numeric" maxlength="8" autocomplete="off"
         /></label>
         <p id="message" role="status"></p>
         <button type="submit" disabled>Continue on TV</button
         ><button type="button" id="skip" hidden>Skip PIN</button
         ><button type="button" id="cancel">Cancel</button>
         <p id="note" hidden>
-          Longer PINs are harder to guess. Without a PIN, anyone who opens the
-          file can see your saved sign-ins.
+          Longer PINs are harder to guess. Without a PIN, anyone who opens the file can see your
+          saved sign-ins.
         </p>
       </form>
     </main>

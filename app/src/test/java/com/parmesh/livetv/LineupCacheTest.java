@@ -33,19 +33,18 @@ public class LineupCacheTest {
         AtomicBoolean deleted = new AtomicBoolean(false);
 
         Thread writer =
-                new Thread(
-                        () -> {
-                            synchronized (slot) {
-                                writerInsideLock.countDown();
-                                try {
-                                    assertTrue(releaseWriter.await(5, TimeUnit.SECONDS));
-                                } catch (InterruptedException e) {
-                                    Thread.currentThread().interrupt();
-                                }
-                                // Writer checks ownership right before committing.
-                                if (slot.isCurrent(writerToken)) filePresent.set(true);
-                            }
-                        });
+                new Thread(() -> {
+                    synchronized (slot) {
+                        writerInsideLock.countDown();
+                        try {
+                            assertTrue(releaseWriter.await(5, TimeUnit.SECONDS));
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                        }
+                        // Writer checks ownership right before committing.
+                        if (slot.isCurrent(writerToken)) filePresent.set(true);
+                    }
+                });
         writer.start();
         assertTrue(writerInsideLock.await(5, TimeUnit.SECONDS));
 
@@ -53,20 +52,19 @@ public class LineupCacheTest {
         long removalToken = slot.claim();
         assertFalse(slot.isCurrent(writerToken));
         Thread cleanup =
-                new Thread(
-                        () -> {
-                            try {
-                                assertTrue(
-                                        slot.runIfCurrent(
-                                                removalToken,
-                                                () -> {
-                                                    filePresent.set(false);
-                                                    deleted.set(true);
-                                                }));
-                            } finally {
-                                cleanupFinished.countDown();
-                            }
-                        });
+                new Thread(() -> {
+                    try {
+                        assertTrue(
+                                slot.runIfCurrent(
+                                        removalToken,
+                                        () -> {
+                                            filePresent.set(false);
+                                            deleted.set(true);
+                                        }));
+                    } finally {
+                        cleanupFinished.countDown();
+                    }
+                });
         cleanup.start();
 
         // Release writer; it observes staleness, skips commit, and cleanup runs next.

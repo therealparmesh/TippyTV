@@ -79,35 +79,26 @@ final class PhoneSetup {
         screen.add(qr, 8);
         Button start = activity.button(R.string.phone_start, null);
         start.setBackground(activity.focusBackground(MainActivity.PRIMARY));
-        start.setOnClickListener(
-                v -> {
-                    start.setEnabled(false);
-                    awaitingLocalNetwork = true;
-                    activity.requestLocalNetwork(
-                            allowed -> {
-                                awaitingLocalNetwork = false;
-                                if (dialog != screen) return;
-                                if (!allowed) {
-                                    status.setText(R.string.local_network_access);
-                                    start.setEnabled(true);
-                                    return;
-                                }
-                                start.setVisibility(View.GONE);
-                                spinner.setVisibility(View.VISIBLE);
-                                status.setText(R.string.phone_preparing);
-                                new Thread(
-                                                () ->
-                                                        serve(
-                                                                screen,
-                                                                backupStore,
-                                                                status,
-                                                                spinner,
-                                                                qr,
-                                                                start),
-                                                "phone-setup")
-                                        .start();
-                            });
-                });
+        start.setOnClickListener(v -> {
+            start.setEnabled(false);
+            awaitingLocalNetwork = true;
+            activity.requestLocalNetwork(allowed -> {
+                awaitingLocalNetwork = false;
+                if (dialog != screen) return;
+                if (!allowed) {
+                    status.setText(R.string.local_network_access);
+                    start.setEnabled(true);
+                    return;
+                }
+                start.setVisibility(View.GONE);
+                spinner.setVisibility(View.VISIBLE);
+                status.setText(R.string.phone_preparing);
+                new Thread(
+                                () -> serve(screen, backupStore, status, spinner, qr, start),
+                                "phone-setup")
+                        .start();
+            });
+        });
         screen.add(start, 12);
         screen.add(activity.button(R.string.cancel, screen::dismiss), 8);
         screen.onDismiss(() -> {
@@ -234,20 +225,19 @@ final class PhoneSetup {
             }
         } catch (Exception failure) {
             int message = error;
-            activity.runOnUiThread(
-                    () -> {
-                        synchronized (this) {
-                            if (dialog != screen) return;
-                            stopSharing();
-                        }
-                        spinner.setVisibility(View.GONE);
-                        status.setText(message);
-                        qr.setVisibility(View.GONE);
-                        start.setText(R.string.retry);
-                        start.setEnabled(true);
-                        start.setVisibility(View.VISIBLE);
-                        start.requestFocus();
-                    });
+            activity.runOnUiThread(() -> {
+                synchronized (this) {
+                    if (dialog != screen) return;
+                    stopSharing();
+                }
+                spinner.setVisibility(View.GONE);
+                status.setText(message);
+                qr.setVisibility(View.GONE);
+                start.setText(R.string.retry);
+                start.setEnabled(true);
+                start.setVisibility(View.VISIBLE);
+                start.requestFocus();
+            });
         } finally {
             if (child != null) child.destroy();
         }

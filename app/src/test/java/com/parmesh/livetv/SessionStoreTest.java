@@ -76,31 +76,29 @@ public class SessionStoreTest {
             CountDownLatch done = new CountDownLatch(2);
 
             Thread remover =
-                    new Thread(
-                            () -> {
-                                ready.countDown();
-                                try {
-                                    assertTrue(go.await(5, TimeUnit.SECONDS));
-                                    storeA.removeId(target);
-                                } catch (InterruptedException e) {
-                                    Thread.currentThread().interrupt();
-                                } finally {
-                                    done.countDown();
-                                }
-                            });
+                    new Thread(() -> {
+                        ready.countDown();
+                        try {
+                            assertTrue(go.await(5, TimeUnit.SECONDS));
+                            storeA.removeId(target);
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                        } finally {
+                            done.countDown();
+                        }
+                    });
             Thread activator =
-                    new Thread(
-                            () -> {
-                                ready.countDown();
-                                try {
-                                    assertTrue(go.await(5, TimeUnit.SECONDS));
-                                    storeB.activate(target);
-                                } catch (InterruptedException e) {
-                                    Thread.currentThread().interrupt();
-                                } finally {
-                                    done.countDown();
-                                }
-                            });
+                    new Thread(() -> {
+                        ready.countDown();
+                        try {
+                            assertTrue(go.await(5, TimeUnit.SECONDS));
+                            storeB.activate(target);
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                        } finally {
+                            done.countDown();
+                        }
+                    });
             remover.start();
             activator.start();
             assertTrue(ready.await(5, TimeUnit.SECONDS));
