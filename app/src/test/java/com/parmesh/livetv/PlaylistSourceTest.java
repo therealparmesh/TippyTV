@@ -326,4 +326,35 @@ public class PlaylistSourceTest {
             assertFalse(validity.fresh(ids, validity.stamp(), 600));
         }
     }
+
+    @Test
+    public void recoveryRefreshBacksOffToCapAndResetsOnNormalActivity() {
+        var backoff = new PlaylistSource.RecoveryBackoff();
+        long t = 1_000L;
+        assertTrue(backoff.due(t));
+
+        // Normal download starts cooldown at 30s.
+        backoff.record(t, false);
+        assertFalse(backoff.due(t + PlaylistSource.RECOVERY_REFRESH_MS - 1));
+        t += PlaylistSource.RECOVERY_REFRESH_MS;
+        assertTrue(backoff.due(t));
+
+        // Repeated recovery refreshes double the cooldown until the 15-minute cap.
+        long expected = PlaylistSource.RECOVERY_REFRESH_MS;
+        for (int i = 0; i < 8; i++) {
+            backoff.record(t, true);
+            expected = Math.min(PlaylistSource.MAX_RECOVERY_REFRESH_MS, expected * 2);
+            assertFalse(backoff.due(t + expected - 1));
+            t += expected;
+            assertTrue(backoff.due(t));
+        }
+        assertEquals(PlaylistSource.MAX_RECOVERY_REFRESH_MS, expected);
+
+        // Normal tune resets delay back to 30s without bypassing the minimum cooldown since last
+        // refresh.
+        backoff.record(t, true);
+        backoff.reset();
+        assertFalse(backoff.due(t + PlaylistSource.RECOVERY_REFRESH_MS - 1));
+        assertTrue(backoff.due(t + PlaylistSource.RECOVERY_REFRESH_MS));
+    }
 }

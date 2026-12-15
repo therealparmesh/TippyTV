@@ -250,10 +250,8 @@ public final class MainActivity extends ComponentActivity {
                 @Override
                 public void run() {
                     if (!foreground || destroyed || signIn != null || api == null) return;
-                    if (!fullscreen) {
-                        refreshGuideRows();
-                        scheduleGuide();
-                    }
+                    refreshGuideDisplay();
+                    scheduleGuide();
                     ui.postDelayed(this, 30_000);
                 }
             };
@@ -1712,9 +1710,11 @@ public final class MainActivity extends ComponentActivity {
         String nextPrimary = main == null ? "" : main.id();
         String nextSecondary = small == null ? "" : small.id();
         if (!nextPrimary.equals(playingPrimaryId) || !nextSecondary.equals(playingSecondaryId)) {
+            boolean primaryChanged = !nextPrimary.equals(playingPrimaryId);
             playingPrimaryId = nextPrimary;
             playingSecondaryId = nextSecondary;
             refreshGuideRows();
+            if (fullscreen && primaryChanged) scheduleGuide();
         }
         root.setKeepScreenOn(foreground && player.hasVideo());
         updateMediaSession(main, status);
@@ -1764,6 +1764,7 @@ public final class MainActivity extends ComponentActivity {
     private void showWatchControls() {
         if (!fullscreen) return;
         if (player != null) updateWatchStatus(player.primary(), player.primaryStatus());
+        scheduleGuide();
         boolean hidden = watchOverlay.getVisibility() != View.VISIBLE;
         watchOverlay.setVisibility(View.VISIBLE);
         layoutInset();
@@ -1872,11 +1873,11 @@ public final class MainActivity extends ComponentActivity {
 
     private void scheduleGuide() {
         ui.removeCallbacks(guideRefresh);
-        if (foreground && !fullscreen && api != null) ui.postDelayed(guideRefresh, 220);
+        if (foreground && api != null) ui.postDelayed(guideRefresh, 220);
     }
 
     private void visibleGuide() {
-        if (api == null || signIn != null || fullscreen || guideBusy || !foreground) return;
+        if (api == null || signIn != null || guideBusy || !foreground) return;
         long elapsed = SystemClock.elapsedRealtime();
         long window = GuideCache.window(System.currentTimeMillis());
         if (window != guideWindow) {
@@ -1884,51 +1885,71 @@ public final class MainActivity extends ComponentActivity {
             noGuideUntil = guideCheckedUntil = guideBackoffUntil = 0;
         }
         if (elapsed < noGuideUntil || elapsed < guideBackoffUntil) return;
-        int first = rows.findFirstVisibleItemPosition(), last = rows.findLastVisibleItemPosition();
-        if (first < 0 || last < first) return;
         List<String> ids = new ArrayList<>(GUIDE_BATCH);
-        List<Channels.Channel> snapshot = adapter.channels;
-        for (int i = first; i <= last && i < snapshot.size() && ids.size() < GUIDE_BATCH; i++) {
-            String id = snapshot.get(i).id();
-            if (epg.get(window, id, elapsed) == null) ids.add(id);
+        if (fullscreen) {
+            Channels.Channel main = player == null ? null : player.primary();
+            if (main != null && epg.get(window, main.id(), elapsed) == null) ids.add(main.id());
+        } else {
+            int first = rows.findFirstVisibleItemPosition(),
+                    last = rows.findLastVisibleItemPosition();
+            if (first < 0 || last < first) return;
+            List<Channels.Channel> snapshot = adapter.channels;
+            for (int i = first; i <= last && i < snapshot.size() && ids.size() < GUIDE_BATCH; i++) {
+                String id = snapshot.get(i).id();
+                if (epg.get(window, id, elapsed) == null) ids.add(id);
+            }
         }
         if (ids.isEmpty()) return;
         boolean probe = elapsed >= guideCheckedUntil;
         int generation = guideGeneration;
         TvSource server = api;
         guideBusy = true;
-        guide.execute(() -> {
-            try {
-                boolean available = !probe || server.hasGuide(window, GUIDE_HOURS);
-                Map<String, List<Channels.Program>> result =
-                        available ? server.programs(ids, window, GUIDE_HOURS) : Map.of();
-                ui.post(() -> {
-                    if (destroyed || api != server) return;
-                    guideBusy = false;
-                    if (generation != guideGeneration) {
-                        scheduleGuide();
-                        return;
+        guide.execute(
+                () -> {
+                    try {
+                        boolean available = !probe || server.hasGuide(window, GUIDE_HOURS);
+                        Map<String, List<Channels.Program>> result =
+                                available ? server.programs(ids, window, GUIDE_HOURS) : Map.of();
+                        ui.post(
+                                () -> {
+                                    if (destroyed || api != server) return;
+                                    guideBusy = false;
+                                    if (generation != guideGeneration) {
+                                        scheduleGuide();
+                                        return;
+                                    }
+                                    long time = SystemClock.elapsedRealtime();
+                                    if (probe) guideCheckedUntil = time + GuideCache.FRESH;
+                                    if (!available) noGuideUntil = time + GuideCache.FRESH;
+                                    else
+                                        result.forEach(
+                                                (id, programs) ->
+                                                        epg.put(window, id, programs, time));
+                                    refreshGuideDisplay();
+                                    if (available) scheduleGuide();
+                                });
+                    } catch (Exception | OutOfMemoryError failure) {
+                        ui.post(
+                                () -> {
+                                    if (destroyed || api != server) return;
+                                    guideBusy = false;
+                                    if (generation != guideGeneration) {
+                                        scheduleGuide();
+                                        return;
+                                    }
+                                    guideBackoffUntil = SystemClock.elapsedRealtime() + 15_000;
+                                    refreshGuideDisplay();
+                                });
                     }
-                    long time = SystemClock.elapsedRealtime();
-                    if (probe) guideCheckedUntil = time + GuideCache.FRESH;
-                    if (!available) noGuideUntil = time + GuideCache.FRESH;
-                    else result.forEach((id, programs) -> epg.put(window, id, programs, time));
-                    refreshGuideRows();
-                    if (available) scheduleGuide();
                 });
-            } catch (Exception | OutOfMemoryError failure) {
-                ui.post(() -> {
-                    if (destroyed || api != server) return;
-                    guideBusy = false;
-                    if (generation != guideGeneration) {
-                        scheduleGuide();
-                        return;
-                    }
-                    guideBackoffUntil = SystemClock.elapsedRealtime() + 15_000;
-                    refreshGuideRows();
-                });
-            }
-        });
+    }
+
+    private void refreshGuideDisplay() {
+        if (fullscreen) {
+            if (player != null) updateWatchStatus(player.primary(), player.primaryStatus());
+        } else {
+            refreshGuideRows();
+        }
     }
 
     private void refreshGuideRows() {

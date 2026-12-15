@@ -51,7 +51,8 @@ import java.util.stream.Collectors;
 import java.util.zip.GZIPInputStream;
 
 final class PlaylistSource implements TvSource {
-    private static final long RECOVERY_REFRESH_MS = 30_000;
+    static final long RECOVERY_REFRESH_MS = 30_000;
+    static final long MAX_RECOVERY_REFRESH_MS = 15 * 60_000L;
     // Match one Guide page so descriptions stay fresh across the cache lifetime.
     private static final long GUIDE_TTL_MS = MainActivity.GUIDE_HOURS * 3_600_000L;
     // M3U text compresses roughly 5:1; align the streamed download cap with the 25 MiB cache.
@@ -91,11 +92,31 @@ final class PlaylistSource implements TvSource {
     private volatile Map<String, Entry> entries = Map.of();
     private final Object lineupLock = new Object();
     private volatile Map<String, Entry> lastDownload;
-    private long nextRecoveryRefresh;
+    private final RecoveryBackoff recoveryBackoff = new RecoveryBackoff();
     private Map<String, List<Channels.Program>> listings = Map.of();
     private volatile Set<String> guideIds = Set.of();
     private final GuideValidity guideValidity = new GuideValidity();
     private final Object guideLock = new Object();
+
+    static final class RecoveryBackoff {
+        private long delay = RECOVERY_REFRESH_MS;
+        private long lastRefresh;
+        private boolean hasRefreshed;
+
+        synchronized boolean due(long now) {
+            return !hasRefreshed || now - lastRefresh >= delay;
+        }
+
+        synchronized void record(long now, boolean recovering) {
+            hasRefreshed = true;
+            lastRefresh = now;
+            delay = recovering ? Math.min(MAX_RECOVERY_REFRESH_MS, delay * 2) : RECOVERY_REFRESH_MS;
+        }
+
+        synchronized void reset() {
+            delay = RECOVERY_REFRESH_MS;
+        }
+    }
 
     static final class Cancel {
         private volatile boolean canceled;
@@ -582,7 +603,7 @@ final class PlaylistSource implements TvSource {
 
     private Map<String, Entry> refresh(boolean recovering) throws IOException {
         synchronized (lineupLock) {
-            if (recovering && SystemClock.elapsedRealtime() < nextRecoveryRefresh)
+            if (recovering && !recoveryBackoff.due(SystemClock.elapsedRealtime()))
                 return lastDownload;
             try {
                 lastDownload =
@@ -594,7 +615,7 @@ final class PlaylistSource implements TvSource {
                                 null);
                 return lastDownload;
             } finally {
-                nextRecoveryRefresh = SystemClock.elapsedRealtime() + RECOVERY_REFRESH_MS;
+                recoveryBackoff.record(SystemClock.elapsedRealtime(), recovering);
             }
         }
     }
@@ -634,6 +655,8 @@ final class PlaylistSource implements TvSource {
             } catch (IOException unavailable) {
                 // A playlist outage can leave its stream URLs working.
             }
+        } else {
+            recoveryBackoff.reset();
         }
         Map<String, Entry> lineup = lastDownload;
         if (lineup == null) lineup = entries;
