@@ -238,7 +238,7 @@ final class Playback {
                 changed.run();
             }
             case DUCK -> {
-                if (primary.player != null) primary.player.volume(20);
+                if (primary.player != null) primary.player.volume(targetVolume(false, true));
             }
             case NONE -> {}
         }
@@ -310,7 +310,9 @@ final class Playback {
         if (playing && !focus.ensure()) return;
         boolean wasPlaying = primary.playWhenReady;
         primary.playWhenReady = playing;
-        if (playing && !wasPlaying && primary.player != null) {
+        if (playing
+                && !wasPlaying
+                && shouldReopenOnResume(primary.player != null, primary.status)) {
             // Reopen at the live edge rather than replaying data buffered before pause.
             request(primary, primary.api, primary.channel, primary.fallback);
         } else {
@@ -322,8 +324,7 @@ final class Playback {
     }
 
     boolean hasVideo() {
-        return (primary.active() && primary.playWhenReady)
-                || (secondary.active() && secondary.playWhenReady);
+        return (primary.active() && primary.playWhenReady) || secondary.active();
     }
 
     boolean primaryFallback() {
@@ -370,19 +371,7 @@ final class Playback {
         if (target.active()
                 && target.channel.id().equals(channel.id())
                 && target.fallback == fallback) {
-            if (!target.playWhenReady && !paused) {
-                if (target == primary) {
-                    setPlaying(true);
-                } else {
-                    target.playWhenReady = true;
-                    if (target.player != null) {
-                        request(target, target.api, target.channel, target.fallback);
-                    } else {
-                        updateRecovery(target);
-                        changed.run();
-                    }
-                }
-            }
+            if (target == primary && !target.playWhenReady && !paused) setPlaying(true);
             return;
         }
         if (!inset) focus.clearResume();
@@ -436,7 +425,12 @@ final class Playback {
                 ui.post(() -> {
                     if (slot.generation != generation) return;
                     if (!fallback && error instanceof Jellyfin.NoCompatibleStream) {
-                        request(slot, api, channel, true, recovering);
+                        if (slot.playWhenReady) {
+                            request(slot, api, channel, true, recovering);
+                        } else {
+                            slot.fallback = true;
+                            reconnectLater(slot, 0);
+                        }
                     } else if (recovering
                             && error instanceof IOException
                             && !(error instanceof Jellyfin.NoCompatibleStream)
@@ -533,9 +527,16 @@ final class Playback {
                                                 now);
                         if ((state & 1) != 0) {
                             if ((state & 8) != 0) {
-                                if (!slot.fallback && slot.api instanceof Jellyfin)
-                                    request(slot, slot.api, slot.channel, true, false);
-                                else streamFailed(slot);
+                                if (!slot.fallback && slot.api instanceof Jellyfin) {
+                                    if (slot.playWhenReady) {
+                                        request(slot, slot.api, slot.channel, true, false);
+                                    } else {
+                                        slot.fallback = true;
+                                        reconnectLater(slot, 0);
+                                    }
+                                } else {
+                                    streamFailed(slot);
+                                }
                             } else {
                                 // After playback, reconnect to the known URL first. Refresh
                                 // the playlist only if an attempt fails before it can play.
@@ -597,6 +598,10 @@ final class Playback {
         return fullscreen && primary ? fps : 0;
     }
 
+    static boolean shouldReopenOnResume(boolean hasPlayer, Status status) {
+        return hasPlayer || status == Status.RETRY_WAIT;
+    }
+
     private void reconnectLater(Slot slot, long delay) {
         if (destroyed || slot.status == Status.RETRY_WAIT) return;
         ++slot.generation;
@@ -643,7 +648,7 @@ final class Playback {
         secondary = old;
         if (secondary.active() && !secondary.playWhenReady) {
             secondary.playWhenReady = true;
-            if (secondary.player != null)
+            if (shouldReopenOnResume(secondary.player != null, secondary.status))
                 request(secondary, secondary.api, secondary.channel, secondary.fallback);
             else updateRecovery(secondary);
         }
