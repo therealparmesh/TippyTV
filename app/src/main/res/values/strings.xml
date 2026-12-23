@@ -200,6 +200,7 @@
     name="profile_unreadable_detail"
   >“%1$s” can no longer be read on this TV. Remove it and add the source again.</string>
     <string name="open_source_licenses">Open-source licenses</string>
+    <string name="licenses_loading">Loading licenses…</string>
     <string name="version_label">TippyTV %1$s</string>
     <string name="profile_removed">Profile removed from this TV.</string>
     <string name="profiles">Profiles</string>

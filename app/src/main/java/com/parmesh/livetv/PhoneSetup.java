@@ -88,6 +88,7 @@ final class PhoneSetup {
                 if (!allowed) {
                     status.setText(R.string.local_network_access);
                     start.setEnabled(true);
+                    start.requestFocus();
                     return;
                 }
                 start.setVisibility(View.GONE);

@@ -135,7 +135,6 @@ public final class MainActivity extends ComponentActivity {
     private Channels.Channel resumeMain;
     private Channels.Channel resumeInset;
     private boolean resumeMainPaused;
-    private boolean resumeInsetPaused;
     private boolean resumeMainFallback;
     private boolean resumeInsetFallback;
     private String query = "";
@@ -186,9 +185,6 @@ public final class MainActivity extends ComponentActivity {
     private Button categoryButton;
     private Button guideButton;
     private Button profileButton;
-    private boolean queryButtonActive;
-    private boolean filterButtonActive;
-    private boolean categoryButtonActive;
     private Button watchSwap;
     private Button watchClose;
     private Button watchRetry;
@@ -514,7 +510,7 @@ public final class MainActivity extends ComponentActivity {
 
     private void saveProfiles(ProfileSave operation, Jellyfin.Session checked, int errorMessage) {
         dismissDialogs();
-        if (signIn != null) signIn.cancel();
+        if (signIn != null) signIn.close();
         signIn = null;
         int generation = ++accountGeneration;
         accounts.execute(() -> {
@@ -575,6 +571,7 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private void connected(Jellyfin.Session session) {
+        if (api != null) api.cancel();
         profile = session;
         lineupCache = new LineupCache(this, session);
         api =
@@ -844,7 +841,7 @@ public final class MainActivity extends ComponentActivity {
             if (fullscreen) showWatchControls();
             else if (player.primary() != null || selected != null) {
                 if (player.primary() == null) tune(selected, false);
-                setFullscreen(true);
+                if (player.primary() != null) setFullscreen(true);
             }
         });
         video.setFocusable(true);
@@ -1133,7 +1130,7 @@ public final class MainActivity extends ComponentActivity {
         if (resumeInset == null) resumeInsetFallback = false;
         if (resumeMain == null && resumeInset != null) {
             resumeMain = resumeInset;
-            resumeMainPaused = resumeInsetPaused;
+            resumeMainPaused = false;
             resumeMainFallback = resumeInsetFallback;
             resumeInset = null;
             resumeInsetFallback = false;
@@ -1176,10 +1173,10 @@ public final class MainActivity extends ComponentActivity {
         Map<String, Integer> known = indexedLineup == channels ? categories : null;
         String requestedCategory = category;
         queryButton.setText(term.isBlank() ? R.string.search : R.string.search_active);
-        setToolbarActive(queryButton, !term.isBlank(), 0);
+        setToolbarActive(queryButton, !term.isBlank());
         filterButton.setText(starred ? R.string.all_channels : R.string.favorites);
-        setToolbarActive(filterButton, starred, 1);
-        setToolbarActive(categoryButton, !starred && !requestedCategory.isEmpty(), 2);
+        setToolbarActive(filterButton, starred);
+        setToolbarActive(categoryButton, !starred && !requestedCategory.isEmpty());
         search.execute(() -> {
             if (generation != visibleGeneration) return;
             Map<String, Integer> options =
@@ -1193,7 +1190,7 @@ public final class MainActivity extends ComponentActivity {
                 indexedLineup = channels;
                 categories = options;
                 category = active;
-                setToolbarActive(categoryButton, !starred && !active.isEmpty(), 2);
+                setToolbarActive(categoryButton, !starred && !active.isEmpty());
                 View focus = list.getFocusedChild();
                 int focusPosition =
                         focus == null
@@ -1749,15 +1746,9 @@ public final class MainActivity extends ComponentActivity {
         watchStatus.setText(statusText);
     }
 
-    private void setToolbarActive(Button button, boolean active, int slot) {
-        boolean previous =
-                slot == 0
-                        ? queryButtonActive
-                        : slot == 1 ? filterButtonActive : categoryButtonActive;
-        if (previous == active) return;
-        if (slot == 0) queryButtonActive = active;
-        else if (slot == 1) filterButtonActive = active;
-        else categoryButtonActive = active;
+    private void setToolbarActive(Button button, boolean active) {
+        if (Boolean.TRUE.equals(button.getTag()) == active) return;
+        button.setTag(active);
         button.setBackground(focusBackground(active ? ACTIVE : BAR));
     }
 
@@ -1793,6 +1784,7 @@ public final class MainActivity extends ComponentActivity {
         inset.setBackground(box(VIDEO_BG, ACCENT, 0));
         inset.setContentDescription(getString(R.string.muted_inset));
         inset.setLayoutParams(new FrameLayout.LayoutParams(0, 0, Gravity.BOTTOM | Gravity.END));
+        insetMessage.setGravity(Gravity.CENTER);
         insetMessage.setTextSize(14);
         insetMessage.setPadding(0, 0, 0, 0);
         inset.bringToFront();
@@ -1851,6 +1843,7 @@ public final class MainActivity extends ComponentActivity {
     private void setFullscreen(boolean enabled) {
         if (fullscreen == enabled || video == null) return;
         fullscreen = enabled;
+        if (enabled) pendingJump = null;
         if (player != null) player.setFullscreen(enabled);
         video.setForeground(null);
         revealKey = KeyEvent.KEYCODE_UNKNOWN;
@@ -2300,7 +2293,7 @@ public final class MainActivity extends ComponentActivity {
 
     private void showLicenses() {
         TvDialog dialog = new TvDialog(this, getString(R.string.open_source_licenses));
-        TextView body = text(getString(R.string.guide_loading), 15, TEXT);
+        TextView body = text(getString(R.string.licenses_loading), 15, TEXT);
         ScrollView scroll = dialog.scroll(body, 280);
         scroll.setFocusable(true);
         Button close = button(R.string.close, dialog::dismiss);
@@ -2446,6 +2439,7 @@ public final class MainActivity extends ComponentActivity {
         ui.removeCallbacks(guideRefresh);
         ui.removeCallbacks(hideWatchControls);
         TvSource server = api;
+        if (server != null) server.cancel();
         signingOut = revoke && server instanceof Jellyfin;
         player.destroy(
                 revoke && server instanceof Jellyfin jellyfin
@@ -2519,7 +2513,7 @@ public final class MainActivity extends ComponentActivity {
             if (resumeMain != null)
                 player.tune(api, resumeMain, false, resumeMainPaused, resumeMainFallback);
             if (resumeInset != null && resumeMain != null)
-                player.tune(api, resumeInset, true, resumeInsetPaused, resumeInsetFallback);
+                player.tune(api, resumeInset, true, false, resumeInsetFallback);
             if (fullscreen && player.primary() == null && resumeMain == null) setFullscreen(false);
             resumeMain = null;
             resumeInset = null;
@@ -2548,7 +2542,6 @@ public final class MainActivity extends ComponentActivity {
             resumeMain = player.primary();
             resumeInset = player.secondary();
             resumeMainPaused = player.primaryStatus() == Playback.Status.PAUSED;
-            resumeInsetPaused = player.secondaryStatus() == Playback.Status.PAUSED;
             resumeMainFallback = player.primaryFallback();
             resumeInsetFallback = player.secondaryFallback();
             player.stopAll();
@@ -2575,6 +2568,7 @@ public final class MainActivity extends ComponentActivity {
         ui.removeCallbacks(hideWatchControls);
         releaseMediaSession();
         if (signIn != null) signIn.cancel();
+        if (api != null) api.cancel();
         if (player != null) player.destroy(null);
         accounts.shutdownNow();
         catalog.shutdownNow();

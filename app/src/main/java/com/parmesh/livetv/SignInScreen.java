@@ -42,8 +42,10 @@ final class SignInScreen {
     private TextView feedback;
     private ProgressBar spinner;
     private Future<?> pending;
+    private TvSource.Cancel activeCancel;
     private Runnable poll;
     private int generation;
+    private boolean closed;
 
     private enum Step {
         SOURCES,
@@ -61,6 +63,7 @@ final class SignInScreen {
     }
 
     void sources(String message, boolean signingOut, boolean returnToJellyfin) {
+        if (closed) return;
         cancel();
         step = Step.SOURCES;
         page(R.string.add_profile, R.string.choose_source_description);
@@ -83,6 +86,7 @@ final class SignInScreen {
     }
 
     void serverPage(String message, boolean focusAddress) {
+        if (closed) return;
         cancel();
         step = Step.SERVER;
         page(R.string.connect_heading, R.string.connect_description);
@@ -130,9 +134,21 @@ final class SignInScreen {
     void cancel() {
         generation++;
         if (poll != null) root.removeCallbacks(poll);
+        if (activeCancel != null) {
+            activeCancel.cancel();
+            activeCancel = null;
+        }
         if (pending != null) pending.cancel(false);
         poll = null;
         pending = null;
+    }
+
+    void close() {
+        closed = true;
+        cancel();
+        if (card != null) {
+            for (int i = 0; i < card.getChildCount(); i++) card.getChildAt(i).setEnabled(false);
+        }
     }
 
     private boolean rememberAddress(EditText field) {
@@ -156,6 +172,7 @@ final class SignInScreen {
     }
 
     void fromPhone(JSONObject form) {
+        if (closed) return;
         server = form.optString("address").trim();
         try {
             server = Jellyfin.serverUrl(server).toString();
@@ -175,6 +192,7 @@ final class SignInScreen {
     }
 
     private void passwordPage(String submittedPassword) {
+        if (closed) return;
         cancel();
         step = Step.SIGN_IN;
         page(R.string.password_heading, 0);
@@ -217,12 +235,20 @@ final class SignInScreen {
                     return;
                 }
                 status(activity.getString(R.string.login_connecting), true);
+                if (activeCancel != null) activeCancel.cancel();
+                TvSource.Cancel requestCancel = new TvSource.Cancel();
+                activeCancel = requestCancel;
                 pending =
                         accounts.submit(() -> {
                             try {
-                                authorized(request, Jellyfin.login(address, name, secret, device));
+                                authorized(
+                                        request,
+                                        requestCancel,
+                                        Jellyfin.login(
+                                                address, name, secret, device, requestCancel));
                             } catch (Exception failure) {
                                 activity.runOnUiThread(() -> {
+                                    if (activeCancel == requestCancel) activeCancel = null;
                                     if (request != generation) return;
                                     status(error(failure, true), false);
                                     connect.setEnabled(true);
@@ -244,6 +270,7 @@ final class SignInScreen {
     }
 
     private void startCode() {
+        if (closed) return;
         cancel();
         step = Step.SIGN_IN;
         page(R.string.quick_connect, R.string.quick_connect_description);
@@ -269,11 +296,15 @@ final class SignInScreen {
                         request, activity.getString(R.string.local_network_access), code, retry);
                 return;
             }
+            if (activeCancel != null) activeCancel.cancel();
+            TvSource.Cancel requestCancel = new TvSource.Cancel();
+            activeCancel = requestCancel;
             pending =
                     accounts.submit(() -> {
                         try {
-                            Jellyfin.QuickConnect attempt = client.startQuickConnect();
+                            Jellyfin.QuickConnect attempt = client.startQuickConnect(requestCancel);
                             activity.runOnUiThread(() -> {
+                                if (activeCancel == requestCancel) activeCancel = null;
                                 if (request != generation) return;
                                 code.setText(attempt.code());
                                 code.setVisibility(View.VISIBLE);
@@ -287,8 +318,10 @@ final class SignInScreen {
                                         retry);
                             });
                         } catch (Exception failure) {
-                            activity.runOnUiThread(() ->
-                                    showCodeError(request, error(failure, false), code, retry));
+                            activity.runOnUiThread(() -> {
+                                if (activeCancel == requestCancel) activeCancel = null;
+                                showCodeError(request, error(failure, false), code, retry);
+                            });
                         }
                     });
         });
@@ -309,22 +342,30 @@ final class SignInScreen {
                                 request, activity.getString(R.string.code_expired), code, retry);
                         return;
                     }
+                    if (activeCancel != null) activeCancel.cancel();
+                    TvSource.Cancel requestCancel = new TvSource.Cancel();
+                    activeCancel = requestCancel;
                     pending =
                             accounts.submit(() -> {
                                 try {
-                                    if (client.quickConnectAuthorized(attempt))
-                                        authorized(request, client.finishQuickConnect(attempt));
+                                    if (client.quickConnectAuthorized(attempt, requestCancel))
+                                        authorized(
+                                                request,
+                                                requestCancel,
+                                                client.finishQuickConnect(attempt, requestCancel));
                                     else
                                         activity.runOnUiThread(() -> {
+                                            if (activeCancel == requestCancel) activeCancel = null;
                                             if (request == generation)
                                                 waitForApproval(
                                                         client, attempt, request, deadline, code,
                                                         retry);
                                         });
                                 } catch (Exception failure) {
-                                    activity.runOnUiThread(() ->
-                                            showCodeError(
-                                                    request, error(failure, false), code, retry));
+                                    activity.runOnUiThread(() -> {
+                                        if (activeCancel == requestCancel) activeCancel = null;
+                                        showCodeError(request, error(failure, false), code, retry);
+                                    });
                                 }
                             });
                 };
@@ -339,10 +380,11 @@ final class SignInScreen {
         retry.requestFocus();
     }
 
-    private void authorized(int request, Jellyfin.Session session) {
+    private void authorized(int request, TvSource.Cancel requestCancel, Jellyfin.Session session) {
         activity.runOnUiThread(() -> {
-            if (request == generation) activity.signedIn(session);
-            else {
+            if (activeCancel == requestCancel) activeCancel = null;
+            if (!closed && request == generation) activity.signedIn(session);
+            else if (session != null) {
                 Runnable logout =
                         () -> {
                             try {
