@@ -24,8 +24,8 @@ android {
         minSdk = 23
         targetSdk = 37
         externalNativeBuild { cmake { abiFilters += tvAbis } }
-        versionCode = 50
-        versionName = "1.3.4"
+        versionCode = 51
+        versionName = "1.3.5"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
