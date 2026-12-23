@@ -240,11 +240,6 @@ final class Jellyfin implements TvSource {
         }
     }
 
-    static Session login(String server, String user, String password, String device)
-            throws IOException, JSONException {
-        return login(server, user, password, device, null);
-    }
-
     static Session login(String server, String user, String password, String device, Cancel cancel)
             throws IOException, JSONException {
         Jellyfin client = signInClient(server, device);
@@ -258,10 +253,6 @@ final class Jellyfin implements TvSource {
         return new Jellyfin(new Session(server, "", "", device));
     }
 
-    QuickConnect startQuickConnect() throws IOException, JSONException {
-        return startQuickConnect(lifetime);
-    }
-
     QuickConnect startQuickConnect(Cancel cancel) throws IOException, JSONException {
         JSONObject result =
                 request(HTTP, url("QuickConnect/Initiate").build(), "POST", null, cancel);
@@ -269,10 +260,6 @@ final class Jellyfin implements TvSource {
         if (code.isBlank() || secret.isBlank())
             throw new IOException("Jellyfin returned an incomplete Quick Connect request.");
         return new QuickConnect(code, secret);
-    }
-
-    boolean quickConnectAuthorized(QuickConnect attempt) throws IOException {
-        return quickConnectAuthorized(attempt, lifetime);
     }
 
     boolean quickConnectAuthorized(QuickConnect attempt, Cancel cancel) throws IOException {
@@ -285,10 +272,6 @@ final class Jellyfin implements TvSource {
                         null,
                         cancel)
                 .optBoolean("Authenticated");
-    }
-
-    Session finishQuickConnect(QuickConnect attempt) throws IOException, JSONException {
-        return finishQuickConnect(attempt, lifetime);
     }
 
     Session finishQuickConnect(QuickConnect attempt, Cancel cancel)
@@ -386,7 +369,7 @@ final class Jellyfin implements TvSource {
     }
 
     void logout() throws IOException {
-        request(HTTP, url("Sessions/Logout").build(), "POST", null, null);
+        request(CLOSE_HTTP, url("Sessions/Logout").build(), "POST", null, null);
     }
 
     private HttpUrl.Builder guideQuery(long time, int hours) {

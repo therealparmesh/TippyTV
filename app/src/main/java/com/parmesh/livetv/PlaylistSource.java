@@ -56,6 +56,7 @@ final class PlaylistSource implements TvSource {
     private static final long GUIDE_TTL_MS = MainActivity.GUIDE_HOURS * 3_600_000L;
     // M3U text compresses roughly 5:1; align the streamed download cap with the 25 MiB cache.
     static final long MAX_PLAYLIST_BYTES = 5L * LineupCache.MAX_BYTES;
+    static final int MAX_PLAYLIST_CHANNELS = 250_000;
     static final long MAX_GUIDE_BYTES = 256L * 1024 * 1024;
     // Guide rows show two 14sp lines (~120–160 chars); keep comfortable headroom before
     // ellipsizing.
@@ -183,8 +184,15 @@ final class PlaylistSource implements TvSource {
 
     /** Only these short, credential-free reasons can be shown during setup. */
     static final class SourceFailure extends IOException {
+        final boolean fatal;
+
         SourceFailure(String reason) {
+            this(reason, false);
+        }
+
+        SourceFailure(String reason, boolean fatal) {
             super(reason);
+            this.fatal = fatal;
         }
     }
 
@@ -212,7 +220,7 @@ final class PlaylistSource implements TvSource {
                 return new ActiveResponse(call, r, cancel);
             }
             r.close();
-            throw new SourceFailure("HTTP " + r.code());
+            throw new SourceFailure("HTTP " + r.code(), r.code() == 401);
         } finally {
             if (!handedOff && cancel != null) cancel.clear(call);
         }
@@ -221,7 +229,8 @@ final class PlaylistSource implements TvSource {
     static String text(HttpUrl url, int limit, Cancel cancel) throws IOException {
         try (ActiveResponse active = fetch(url, cancel)) {
             Response r = active.response();
-            if (r.body().source().request(limit + 1L)) throw new SourceFailure("File is too large");
+            if (r.body().source().request(limit + 1L))
+                throw new SourceFailure("File is too large", true);
             return r.body().string();
         }
     }
@@ -244,19 +253,28 @@ final class PlaylistSource implements TvSource {
             } catch (CategoryFailure incomplete) {
                 throw incomplete;
             } catch (IOException unavailable) {
+                if (unavailable instanceof SourceFailure failure && failure.fatal) throw failure;
                 if (cancel != null && cancel.isCanceled()) throw unavailable;
                 // Some providers expose only the M3U export.
             }
         }
         try (ActiveResponse active = fetch(playlist, cancel);
-                InputStream raw =
-                        new LimitedInputStream(
-                                active.response().body().byteStream(), MAX_PLAYLIST_BYTES);
-                InputStream decoded = new LimitedInputStream(maybeGzip(raw), MAX_PLAYLIST_BYTES);
+                InputStream decoded =
+                        bounded(active.response().body().byteStream(), MAX_PLAYLIST_BYTES);
                 BufferedReader reader =
                         new BufferedReader(
                                 new InputStreamReader(decoded, StandardCharsets.UTF_8))) {
             return parse(reader, active.response().request().url(), profile.name());
+        }
+    }
+
+    static InputStream bounded(InputStream raw, long limit) throws IOException {
+        InputStream limited = new LimitedInputStream(raw, limit);
+        try {
+            return new LimitedInputStream(maybeGzip(limited), limit);
+        } catch (IOException | RuntimeException failure) {
+            limited.close();
+            throw failure;
         }
     }
 
@@ -272,7 +290,7 @@ final class PlaylistSource implements TvSource {
         @Override
         public int read() throws IOException {
             int b = super.read();
-            if (b != -1 && ++count > limit) throw new SourceFailure("File is too large");
+            if (b != -1 && ++count > limit) throw new SourceFailure("File is too large", true);
             return b;
         }
 
@@ -281,7 +299,7 @@ final class PlaylistSource implements TvSource {
             int n = super.read(b, off, len);
             if (n > 0) {
                 count += n;
-                if (count > limit) throw new SourceFailure("File is too large");
+                if (count > limit) throw new SourceFailure("File is too large", true);
             }
             return n;
         }
@@ -314,10 +332,8 @@ final class PlaylistSource implements TvSource {
                         .build();
         List<Entry> channels = new ArrayList<>();
         try (ActiveResponse active = fetch(endpoint, cancel);
-                InputStream raw =
-                        new LimitedInputStream(
-                                active.response().body().byteStream(), MAX_PLAYLIST_BYTES);
-                InputStream decoded = new LimitedInputStream(maybeGzip(raw), MAX_PLAYLIST_BYTES);
+                InputStream decoded =
+                        bounded(active.response().body().byteStream(), MAX_PLAYLIST_BYTES);
                 JsonReader json =
                         new JsonReader(new InputStreamReader(decoded, StandardCharsets.UTF_8))) {
             json.beginArray();
@@ -404,6 +420,8 @@ final class PlaylistSource implements TvSource {
                                             ? List.of(combined.get(0))
                                             : List.copyOf(combined);
                 }
+                if (channels.size() >= MAX_PLAYLIST_CHANNELS)
+                    throw new SourceFailure("Playlist has too many channels", true);
                 channels.add(
                         new Entry(
                                 name,
@@ -461,6 +479,12 @@ final class PlaylistSource implements TvSource {
     }
 
     static Map<String, Entry> parse(BufferedReader reader, HttpUrl base, String profileName)
+            throws IOException {
+        return parse(reader, base, profileName, MAX_PLAYLIST_CHANNELS);
+    }
+
+    static Map<String, Entry> parse(
+            BufferedReader reader, HttpUrl base, String profileName, int maxChannels)
             throws IOException {
         boolean started = false;
         boolean extended = false;
@@ -544,6 +568,8 @@ final class PlaylistSource implements TvSource {
                                     url.toString(),
                                     Channels.adultGroup(entryGroup) || Channels.adultGroup(group),
                                     groups);
+                    if (channels.size() >= maxChannels)
+                        throw new SourceFailure("Playlist has too many channels", true);
                     channels.add(entry);
                 }
                 entryGroup = "";
@@ -826,10 +852,8 @@ final class PlaylistSource implements TvSource {
         GuideBudget budget = new GuideBudget(now, maxPrograms, maxMemory / 64L, maxMemory / 200L);
         if (!wanted.isEmpty())
             try (ActiveResponse active = fetch(HttpUrl.get(profile.guide()), lifetime);
-                    InputStream raw =
-                            new LimitedInputStream(
-                                    active.response().body().byteStream(), MAX_GUIDE_BYTES);
-                    InputStream input = new LimitedInputStream(maybeGzip(raw), MAX_GUIDE_BYTES)) {
+                    InputStream input =
+                            bounded(active.response().body().byteStream(), MAX_GUIDE_BYTES)) {
                 XmlPullParser xml = Xml.newPullParser();
                 xml.setInput(input, null);
                 xml.nextTag();

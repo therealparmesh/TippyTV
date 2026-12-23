@@ -18,13 +18,21 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.io.StringReader;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.zip.GZIPOutputStream;
 
 public class PlaylistSourceTest {
@@ -238,64 +246,57 @@ public class PlaylistSourceTest {
         assertEquals(256L * 1024 * 1024, PlaylistSource.MAX_GUIDE_BYTES);
         long limit = 1024;
         byte[] exactRaw = new byte[(int) limit];
-        try (InputStream raw =
-                        new PlaylistSource.LimitedInputStream(
-                                new ByteArrayInputStream(exactRaw), limit);
-                InputStream decoded =
-                        new PlaylistSource.LimitedInputStream(
-                                PlaylistSource.maybeGzip(raw), limit)) {
+        try (InputStream decoded =
+                PlaylistSource.bounded(new ByteArrayInputStream(exactRaw), limit)) {
             drain(decoded);
         }
         byte[] exactGzip = gzip(exactRaw);
         assertTrue(exactGzip.length < limit);
-        try (InputStream raw =
-                        new PlaylistSource.LimitedInputStream(
-                                new ByteArrayInputStream(exactGzip), limit);
-                InputStream decoded =
-                        new PlaylistSource.LimitedInputStream(
-                                PlaylistSource.maybeGzip(raw), limit)) {
+        try (InputStream decoded =
+                PlaylistSource.bounded(new ByteArrayInputStream(exactGzip), limit)) {
             drain(decoded);
         }
         // Raw overflow via both single-byte read() and bulk read(byte[], int, int).
-        assertThrows(
-                PlaylistSource.SourceFailure.class,
-                () -> {
-                    try (InputStream raw =
-                            new PlaylistSource.LimitedInputStream(
-                                    new ByteArrayInputStream(new byte[(int) limit + 1]), limit)) {
-                        while (raw.read() != -1) {
-                            // Read one byte at a time.
-                        }
-                    }
-                });
-        assertThrows(
-                PlaylistSource.SourceFailure.class,
-                () -> {
-                    try (InputStream raw =
+        PlaylistSource.SourceFailure singleByte =
+                assertThrows(
+                        PlaylistSource.SourceFailure.class,
+                        () -> {
+                            try (InputStream raw =
                                     new PlaylistSource.LimitedInputStream(
                                             new ByteArrayInputStream(new byte[(int) limit + 1]),
-                                            limit);
-                            InputStream decoded =
-                                    new PlaylistSource.LimitedInputStream(
-                                            PlaylistSource.maybeGzip(raw), limit)) {
-                        drain(decoded);
-                    }
-                });
+                                            limit)) {
+                                while (raw.read() != -1) {
+                                    // Read one byte at a time.
+                                }
+                            }
+                        });
+        assertTrue(singleByte.fatal);
+        PlaylistSource.SourceFailure bulk =
+                assertThrows(
+                        PlaylistSource.SourceFailure.class,
+                        () -> {
+                            try (InputStream decoded =
+                                    PlaylistSource.bounded(
+                                            new ByteArrayInputStream(new byte[(int) limit + 1]),
+                                            limit)) {
+                                drain(decoded);
+                            }
+                        });
+        assertTrue(bulk.fatal);
         // Gzip bomb fits well under limit compressed, but overflows when decompressed.
         byte[] oversizedGzip = gzip(new byte[(int) limit * 4]);
         assertTrue(oversizedGzip.length < limit);
-        assertThrows(
-                PlaylistSource.SourceFailure.class,
-                () -> {
-                    try (InputStream raw =
-                                    new PlaylistSource.LimitedInputStream(
-                                            new ByteArrayInputStream(oversizedGzip), limit);
-                            InputStream decoded =
-                                    new PlaylistSource.LimitedInputStream(
-                                            PlaylistSource.maybeGzip(raw), limit)) {
-                        drain(decoded);
-                    }
-                });
+        PlaylistSource.SourceFailure gzipBomb =
+                assertThrows(
+                        PlaylistSource.SourceFailure.class,
+                        () -> {
+                            try (InputStream decoded =
+                                    PlaylistSource.bounded(
+                                            new ByteArrayInputStream(oversizedGzip), limit)) {
+                                drain(decoded);
+                            }
+                        });
+        assertTrue(gzipBomb.fatal);
     }
 
     @Test
@@ -304,22 +305,124 @@ public class PlaylistSourceTest {
         byte[] jsonChunk =
                 "{\"stream_id\":\"1\",\"name\":\"Live\",\"epg_channel_id\":\"ch1\"},"
                         .getBytes(StandardCharsets.UTF_8);
-        assertThrows(
-                PlaylistSource.SourceFailure.class,
-                () -> {
-                    try (InputStream raw =
-                                    new PlaylistSource.LimitedInputStream(
+        PlaylistSource.SourceFailure overflow =
+                assertThrows(
+                        PlaylistSource.SourceFailure.class,
+                        () -> {
+                            try (InputStream decoded =
+                                    PlaylistSource.bounded(
                                             repeating(
                                                     jsonChunk,
                                                     PlaylistSource.MAX_PLAYLIST_BYTES + 1),
-                                            PlaylistSource.MAX_PLAYLIST_BYTES);
-                            InputStream decoded =
-                                    new PlaylistSource.LimitedInputStream(
-                                            PlaylistSource.maybeGzip(raw),
                                             PlaylistSource.MAX_PLAYLIST_BYTES)) {
-                        drain(decoded);
-                    }
-                });
+                                drain(decoded);
+                            }
+                        });
+        assertTrue(overflow.fatal);
+    }
+
+    @Test
+    public void parseEnforcesMaxPlaylistChannels() throws IOException {
+        assertEquals(250_000, PlaylistSource.MAX_PLAYLIST_CHANNELS);
+        String three =
+                "#EXTM3U\n"
+                        + "#EXTINF:-1,One\nhttp://example.com/1.ts\n"
+                        + "#EXTINF:-1,Two\nhttp://example.com/2.ts\n"
+                        + "#EXTINF:-1,Three\nhttp://example.com/3.ts\n";
+        assertEquals(
+                3,
+                PlaylistSource.parse(new BufferedReader(new StringReader(three)), BASE, "Live", 3)
+                        .size());
+        PlaylistSource.SourceFailure overflow =
+                assertThrows(
+                        PlaylistSource.SourceFailure.class,
+                        () ->
+                                PlaylistSource.parse(
+                                        new BufferedReader(new StringReader(three)),
+                                        BASE,
+                                        "Live",
+                                        2));
+        assertTrue(overflow.fatal);
+        assertEquals("Playlist has too many channels", overflow.getMessage());
+    }
+
+    @Test
+    public void downloadDoesNotFallBackOnHttp401ButFallsBackOnHttp404() throws Exception {
+        AtomicInteger apiStatus = new AtomicInteger(401);
+        AtomicBoolean stopping = new AtomicBoolean();
+        List<String> paths = new CopyOnWriteArrayList<>();
+        byte[] m3u =
+                "#EXTM3U\n#EXTINF:-1,Fallback\nhttp://example.com/live.ts\n"
+                        .getBytes(StandardCharsets.UTF_8);
+        try (ServerSocket server = new ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))) {
+            Thread loop =
+                    new Thread(() -> {
+                        while (!stopping.get()) {
+                            try (Socket socket = server.accept();
+                                    BufferedReader in =
+                                            new BufferedReader(
+                                                    new InputStreamReader(
+                                                            socket.getInputStream(),
+                                                            StandardCharsets.US_ASCII));
+                                    OutputStream out = socket.getOutputStream()) {
+                                String line = in.readLine();
+                                if (line == null) continue;
+                                String target = line.split(" ")[1];
+                                int query = target.indexOf('?');
+                                String path = query >= 0 ? target.substring(0, query) : target;
+                                paths.add(path);
+                                while ((line = in.readLine()) != null && !line.isEmpty()) {
+                                    // Drain request headers.
+                                }
+                                if ("/get.php".equals(path)) {
+                                    out.write(
+                                            ("HTTP/1.1 200 OK\r\nContent-Length: "
+                                                            + m3u.length
+                                                            + "\r\nConnection: close\r\n"
+                                                            + "\r\n")
+                                                    .getBytes(StandardCharsets.US_ASCII));
+                                    out.write(m3u);
+                                } else {
+                                    int status = apiStatus.get();
+                                    out.write(
+                                            ("HTTP/1.1 "
+                                                            + status
+                                                            + " Error\r\nContent-Length: 0"
+                                                            + "\r\nConnection: close\r\n"
+                                                            + "\r\n")
+                                                    .getBytes(StandardCharsets.US_ASCII));
+                                }
+                                out.flush();
+                            } catch (IOException ignored) {
+                                // Server socket closed during teardown.
+                            }
+                        }
+                    });
+            loop.start();
+            try {
+                HttpUrl base = HttpUrl.get("http://127.0.0.1:" + server.getLocalPort() + "/");
+                Jellyfin.Session session = Jellyfin.Session.xtream("Test", base, "user", "pass");
+
+                PlaylistSource.SourceFailure rejected =
+                        assertThrows(
+                                PlaylistSource.SourceFailure.class,
+                                () -> PlaylistSource.download(session, null));
+                assertTrue(rejected.fatal);
+                assertEquals("HTTP 401", rejected.getMessage());
+                assertFalse(paths.contains("/get.php"));
+
+                paths.clear();
+                apiStatus.set(404);
+                var fallback = PlaylistSource.download(session, null);
+                assertTrue(paths.contains("/get.php"));
+                assertEquals(1, fallback.size());
+                assertEquals("Fallback", fallback.values().iterator().next().name());
+            } finally {
+                stopping.set(true);
+                server.close();
+                loop.join(2_000);
+            }
+        }
     }
 
     @Test

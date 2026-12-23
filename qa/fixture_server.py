@@ -36,7 +36,6 @@ state = {
     "slow_start": False,
     "slow_leases": set(),
 }
-quick_connect = {}
 lock = threading.Lock()
 channel_changes = threading.Condition(lock)
 channels = [
@@ -309,16 +308,11 @@ class Handler(BaseHTTPRequestHandler):
                 state["slow_leases"].clear()
                 channel_changes.notify_all()
             return self.result(204)
-        if path in ("/Users/AuthenticateByName", "/Users/AuthenticateWithQuickConnect"):
+        if path == "/Users/AuthenticateByName":
             fields = json.loads(payload)
-            if path == "/Users/AuthenticateByName" and fields.get("Pw") == "reject":
+            if fields.get("Pw") == "reject":
                 return self.result(401)
             with lock:
-                if path == "/Users/AuthenticateWithQuickConnect":
-                    secret = fields.get("Secret")
-                    if not quick_connect.get(secret, {}).get("Authenticated"):
-                        return self.result(401)
-                    del quick_connect[secret]
                 state["logins"] += 1
                 token = "fixture-token-" + str(state["logins"])
                 state["tokens"].add(token)

@@ -103,6 +103,7 @@ public final class MainActivity extends ComponentActivity {
     private static final long LOADING_REFRESH_MS = 1_000;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService accounts = Executors.newSingleThreadExecutor();
+    private final ExecutorService favoriteExecutor = Executors.newSingleThreadExecutor();
     private final ExecutorService catalog = Executors.newSingleThreadExecutor();
     private final ExecutorService search = Executors.newSingleThreadExecutor();
     private final ExecutorService guide = Executors.newSingleThreadExecutor();
@@ -1050,7 +1051,8 @@ public final class MainActivity extends ComponentActivity {
                         return;
                     }
                 }
-            } catch (Exception failure) {
+            } catch (Exception | OutOfMemoryError failure) {
+                if (failure instanceof OutOfMemoryError) accumulated.clear();
                 boolean expired =
                         failure instanceof Jellyfin.HttpFailure http && http.status == 401;
                 boolean denied = failure instanceof Jellyfin.HttpFailure http && http.status == 403;
@@ -1594,7 +1596,7 @@ public final class MainActivity extends ComponentActivity {
         // Playlist favorites only update SharedPreferences. Apply before a switch can
         // destroy this activity and cancel its queued account work.
         if (server instanceof PlaylistSource) save.run();
-        else accounts.execute(save);
+        else favoriteExecutor.execute(save);
     }
 
     private void channelActions(Channels.Channel selection) {
@@ -2187,6 +2189,7 @@ public final class MainActivity extends ComponentActivity {
                 ui.removeCallbacks(guideRefresh);
                 ui.removeCallbacks(hideWatchControls);
                 if (player != null) player.stopAll();
+                api.cancel();
                 getIntent().putExtra("addAccount", true);
             }
             if (signIn == null)
@@ -2571,6 +2574,7 @@ public final class MainActivity extends ComponentActivity {
         if (api != null) api.cancel();
         if (player != null) player.destroy(null);
         accounts.shutdownNow();
+        favoriteExecutor.shutdownNow();
         catalog.shutdownNow();
         search.shutdownNow();
         guide.shutdownNow();

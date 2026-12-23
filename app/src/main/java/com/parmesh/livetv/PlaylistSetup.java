@@ -353,7 +353,7 @@ final class PlaylistSetup {
                     try {
                         T value = request.run(cancel);
                         finish = () -> success.accept(value);
-                    } catch (Exception failure) {
+                    } catch (Exception | OutOfMemoryError failure) {
                         String message = formatError(error, failure);
                         finish = () -> show(false, message);
                     }
@@ -373,7 +373,7 @@ final class PlaylistSetup {
         });
     }
 
-    private String formatError(int fallback, Exception failure) {
+    private String formatError(int fallback, Throwable failure) {
         if (fallback == R.string.gist_read_failed
                 || !(failure instanceof PlaylistSource.SourceFailure))
             return activity.getString(fallback);
