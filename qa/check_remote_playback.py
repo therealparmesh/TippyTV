@@ -50,24 +50,49 @@ def key(code):
 
 
 def nodes():
-    for _ in range(3):
-        result = adb("shell", "uiautomator", "dump", "/sdcard/live-tv-check.xml")
-        if b"UI hierchary dumped to" in result:
-            return list(
-                ET.fromstring(adb("shell", "cat", "/sdcard/live-tv-check.xml")).iter(
-                    "node"
+    for attempt in range(5):
+        try:
+            result = adb("shell", "uiautomator", "dump", "/sdcard/live-tv-check.xml")
+            if (
+                b"UI hierchary dumped to" in result
+                or b"UI hierarchy dumped to" in result
+            ):
+                return list(
+                    ET.fromstring(
+                        adb("shell", "cat", "/sdcard/live-tv-check.xml")
+                    ).iter("node")
                 )
-            )
-        time.sleep(1)
+        except (
+            subprocess.TimeoutExpired,
+            subprocess.CalledProcessError,
+            ET.ParseError,
+        ):
+            if attempt == 4:
+                raise
+            try:
+                subprocess.run(
+                    ["adb", "-s", args.serial, "shell", "pkill", "-f", "uiautomator"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=5,
+                    check=False,
+                )
+            except subprocess.SubprocessError:
+                pass
+        if attempt < 4:
+            time.sleep(1)
     raise AssertionError("Could not capture a fresh UI hierarchy")
 
 
 def expect_text(*labels):
-    for _ in range(10):
+    visible = set()
+    for attempt in range(20):
         tree = nodes()
         visible = {node.get("text") for node in tree}
         if visible.issuperset(labels):
             return next(node for node in tree if node.get("text") == labels[0])
+        if attempt < 19:
+            time.sleep(0.5)
     raise AssertionError(f"Expected {labels}, saw {sorted(filter(None, visible))}")
 
 
@@ -1007,6 +1032,7 @@ fill_fields(
         ("Password", "fixture"),
     )
 )
+expect_text("Xtream QA")
 tap_text("Continue")
 expect_text("1 channel", "Categories")
 try:
