@@ -8,6 +8,9 @@ import okhttp3.HttpUrl;
 import org.junit.Test;
 
 import java.io.IOException;
+import java.net.Inet6Address;
+import java.net.InetAddress;
+import java.util.List;
 
 public class JellyfinUrlTest {
     @Test
@@ -70,5 +73,46 @@ public class JellyfinUrlTest {
         assertEquals("jellyfin.local", Jellyfin.nativeHostHeader(localDefault, ipDefault));
         assertEquals("jellyfin.local:8096", Jellyfin.nativeHostHeader(localPort, ipPort));
         assertEquals("", Jellyfin.nativeHostHeader(localDefault, localDefault));
+    }
+
+    @Test
+    public void pickPlaybackHostSkipsScopedAndLinkLocalIpv6AndRejectsUnusableLists()
+            throws Exception {
+        InetAddress scopedLinkLocal =
+                Inet6Address.getByAddress(
+                        "server.local",
+                        new byte[] {
+                            (byte) 0xfe, (byte) 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1
+                        },
+                        1);
+        InetAddress unscopedLinkLocal =
+                Inet6Address.getByAddress(
+                        "server.local",
+                        new byte[] {
+                            (byte) 0xfe, (byte) 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2
+                        });
+        InetAddress scopedGlobal =
+                Inet6Address.getByAddress(
+                        "server.local",
+                        new byte[] {(byte) 0xfd, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4},
+                        2);
+        InetAddress ipv4 = InetAddress.getByAddress(new byte[] {10, 0, 0, 5});
+        InetAddress ula =
+                Inet6Address.getByAddress(
+                        new byte[] {(byte) 0xfd, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5});
+
+        assertEquals(
+                "10.0.0.5",
+                Jellyfin.pickPlaybackHost(
+                        List.of(scopedLinkLocal, unscopedLinkLocal, scopedGlobal, ipv4)));
+        assertEquals(
+                ula.getHostAddress(),
+                Jellyfin.pickPlaybackHost(List.of(scopedLinkLocal, unscopedLinkLocal, ula)));
+        assertThrows(
+                IOException.class,
+                () ->
+                        Jellyfin.pickPlaybackHost(
+                                List.of(scopedLinkLocal, unscopedLinkLocal, scopedGlobal)));
+        assertThrows(IOException.class, () -> Jellyfin.pickPlaybackHost(List.of()));
     }
 }

@@ -55,7 +55,7 @@ final class PlaylistSource implements TvSource {
     // Match one Guide page so descriptions stay fresh across the cache lifetime.
     private static final long GUIDE_TTL_MS = MainActivity.GUIDE_HOURS * 3_600_000L;
     // M3U text compresses roughly 5:1; align the streamed download cap with the 25 MiB cache.
-    private static final long MAX_PLAYLIST_BYTES = 5L * LineupCache.MAX_BYTES;
+    static final long MAX_PLAYLIST_BYTES = 5L * LineupCache.MAX_BYTES;
     static final long MAX_GUIDE_BYTES = 256L * 1024 * 1024;
     // Guide rows show two 14sp lines (~120–160 chars); keep comfortable headroom before
     // ellipsizing.
@@ -260,7 +260,7 @@ final class PlaylistSource implements TvSource {
         }
     }
 
-    private static final class LimitedInputStream extends FilterInputStream {
+    static final class LimitedInputStream extends FilterInputStream {
         private final long limit;
         private long count;
 
@@ -881,7 +881,7 @@ final class PlaylistSource implements TvSource {
         guideValidity.markLoaded(wanted, stamp, SystemClock.elapsedRealtime() + GUIDE_TTL_MS);
     }
 
-    private static InputStream maybeGzip(InputStream stream) throws IOException {
+    static InputStream maybeGzip(InputStream stream) throws IOException {
         BufferedInputStream raw = new BufferedInputStream(stream, 65536);
         raw.mark(2);
         boolean gzip = raw.read() == 31 && raw.read() == 139;

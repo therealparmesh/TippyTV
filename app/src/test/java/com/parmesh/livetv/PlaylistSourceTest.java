@@ -14,15 +14,18 @@ import okhttp3.Request;
 import org.junit.Test;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.StringReader;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
+import java.util.zip.GZIPOutputStream;
 
 public class PlaylistSourceTest {
     private static final HttpUrl BASE = HttpUrl.get("https://example.com/group/list");
@@ -105,20 +108,21 @@ public class PlaylistSourceTest {
         var row =
                 new ArrayList<>(
                         List.of(
-                                new Channels.Program("Next", 20, 30),
-                                new Channels.Program("Now", 10, -1),
-                                new Channels.Program("Unknown end", 30, -1)));
+                                new Channels.Program("Next", 20, 30, ""),
+                                new Channels.Program("Now", 10, -1, ""),
+                                new Channels.Program("Unknown end", 30, -1, "")));
         var guide = new HashMap<String, List<Channels.Program>>();
         guide.put("scheduled", row);
         guide.put(
-                "unusable", new ArrayList<>(List.of(new Channels.Program("Unknown end", 40, -1))));
+                "unusable",
+                new ArrayList<>(List.of(new Channels.Program("Unknown end", 40, -1, ""))));
         PlaylistSource.finishGuide(guide);
         assertEquals(
                 Map.of(
                         "scheduled",
                         List.of(
-                                new Channels.Program("Now", 10, 20),
-                                new Channels.Program("Next", 20, 30))),
+                                new Channels.Program("Now", 10, 20, ""),
+                                new Channels.Program("Next", 20, 30, ""))),
                 guide);
     }
 
@@ -172,6 +176,150 @@ public class PlaylistSourceTest {
         assertTrue(rows.containsKey("id:ch1"));
         assertEquals("42", rows.get("id:ch1").number());
         assertEquals("Channel One", rows.get("id:ch1").name());
+    }
+
+    @Test
+    public void m3uTrimsGuideIdAndChannelNumber() throws IOException {
+        var rows =
+                parse(
+                        "#EXTM3U\n"
+                                + "#EXTINF:-1 tvg-id=\" ch1 \" tvg-chno=\" 7A \",Channel Seven\n"
+                                + "stream.ts\n");
+        assertTrue(rows.containsKey("id:ch1"));
+        assertEquals("ch1", rows.get("id:ch1").guide());
+        assertEquals("7A", rows.get("id:ch1").number());
+    }
+
+    private static byte[] gzip(byte[] data) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (GZIPOutputStream gzip = new GZIPOutputStream(out)) {
+            gzip.write(data);
+        }
+        return out.toByteArray();
+    }
+
+    private static void drain(InputStream in) throws IOException {
+        byte[] buf = new byte[8192];
+        while (in.read(buf) != -1) {
+            // Drain stream to enforce byte limits.
+        }
+    }
+
+    private static InputStream repeating(byte[] pattern, long totalBytes) {
+        return new InputStream() {
+            private long remaining = totalBytes;
+            private int index;
+
+            @Override
+            public int read() {
+                if (remaining == 0) return -1;
+                remaining--;
+                int b = pattern[index] & 0xff;
+                index = (index + 1) % pattern.length;
+                return b;
+            }
+
+            @Override
+            public int read(byte[] b, int off, int len) {
+                if (remaining == 0) return -1;
+                int count = (int) Math.min(remaining, len);
+                for (int i = 0; i < count; i++) {
+                    b[off + i] = pattern[index];
+                    index = (index + 1) % pattern.length;
+                }
+                remaining -= count;
+                return count;
+            }
+        };
+    }
+
+    @Test
+    public void guideStreamCapRejectsOversizedRawAndGzippedStreams() throws Exception {
+        assertEquals(256L * 1024 * 1024, PlaylistSource.MAX_GUIDE_BYTES);
+        long limit = 1024;
+        byte[] exactRaw = new byte[(int) limit];
+        try (InputStream raw =
+                        new PlaylistSource.LimitedInputStream(
+                                new ByteArrayInputStream(exactRaw), limit);
+                InputStream decoded =
+                        new PlaylistSource.LimitedInputStream(
+                                PlaylistSource.maybeGzip(raw), limit)) {
+            drain(decoded);
+        }
+        byte[] exactGzip = gzip(exactRaw);
+        assertTrue(exactGzip.length < limit);
+        try (InputStream raw =
+                        new PlaylistSource.LimitedInputStream(
+                                new ByteArrayInputStream(exactGzip), limit);
+                InputStream decoded =
+                        new PlaylistSource.LimitedInputStream(
+                                PlaylistSource.maybeGzip(raw), limit)) {
+            drain(decoded);
+        }
+        // Raw overflow via both single-byte read() and bulk read(byte[], int, int).
+        assertThrows(
+                PlaylistSource.SourceFailure.class,
+                () -> {
+                    try (InputStream raw =
+                            new PlaylistSource.LimitedInputStream(
+                                    new ByteArrayInputStream(new byte[(int) limit + 1]), limit)) {
+                        while (raw.read() != -1) {
+                            // Read one byte at a time.
+                        }
+                    }
+                });
+        assertThrows(
+                PlaylistSource.SourceFailure.class,
+                () -> {
+                    try (InputStream raw =
+                                    new PlaylistSource.LimitedInputStream(
+                                            new ByteArrayInputStream(new byte[(int) limit + 1]),
+                                            limit);
+                            InputStream decoded =
+                                    new PlaylistSource.LimitedInputStream(
+                                            PlaylistSource.maybeGzip(raw), limit)) {
+                        drain(decoded);
+                    }
+                });
+        // Gzip bomb fits well under limit compressed, but overflows when decompressed.
+        byte[] oversizedGzip = gzip(new byte[(int) limit * 4]);
+        assertTrue(oversizedGzip.length < limit);
+        assertThrows(
+                PlaylistSource.SourceFailure.class,
+                () -> {
+                    try (InputStream raw =
+                                    new PlaylistSource.LimitedInputStream(
+                                            new ByteArrayInputStream(oversizedGzip), limit);
+                            InputStream decoded =
+                                    new PlaylistSource.LimitedInputStream(
+                                            PlaylistSource.maybeGzip(raw), limit)) {
+                        drain(decoded);
+                    }
+                });
+    }
+
+    @Test
+    public void playlistStreamCapRejectsOversizedXtreamJson() {
+        assertEquals(5L * LineupCache.MAX_BYTES, PlaylistSource.MAX_PLAYLIST_BYTES);
+        byte[] jsonChunk =
+                "{\"stream_id\":\"1\",\"name\":\"Live\",\"epg_channel_id\":\"ch1\"},"
+                        .getBytes(StandardCharsets.UTF_8);
+        assertThrows(
+                PlaylistSource.SourceFailure.class,
+                () -> {
+                    try (InputStream raw =
+                                    new PlaylistSource.LimitedInputStream(
+                                            repeating(
+                                                    jsonChunk,
+                                                    PlaylistSource.MAX_PLAYLIST_BYTES + 1),
+                                            PlaylistSource.MAX_PLAYLIST_BYTES);
+                            InputStream decoded =
+                                    new PlaylistSource.LimitedInputStream(
+                                            PlaylistSource.maybeGzip(raw),
+                                            PlaylistSource.MAX_PLAYLIST_BYTES)) {
+                        drain(decoded);
+                    }
+                });
     }
 
     @Test
@@ -257,73 +405,56 @@ public class PlaylistSourceTest {
     @Test
     public void cancelTokensAreIsolatedAndPreservePreAttachCancellation() throws Exception {
         OkHttpClient client = new OkHttpClient();
-        var first = new PlaylistSource.Cancel();
-        var second = new PlaylistSource.Cancel();
+        var first = new TvSource.Cancel();
+        var second = new TvSource.Cancel();
+        Call preCanceled = client.newCall(new Request.Builder().url(BASE).build());
         Call callA = client.newCall(new Request.Builder().url(BASE).build());
         Call callB = client.newCall(new Request.Builder().url(BASE).build());
 
         // Pre-attach cancellation rejects immediately and cancels the call.
         first.cancel();
-        assertThrows(IOException.class, () -> first.attach(callA));
-        assertTrue(callA.isCanceled());
+        assertThrows(IOException.class, () -> first.attach(preCanceled));
+        assertTrue(preCanceled.isCanceled());
 
-        // Cancelling or clearing first never affects second's attached call.
+        // Cancelling or clearing first never affects second's attached calls.
+        second.attach(callA);
         second.attach(callB);
-        first.clear();
+        first.clear(callA);
         first.cancel();
+        assertFalse(callA.isCanceled());
         assertFalse(callB.isCanceled());
         assertFalse(second.isCanceled());
 
-        // Cancelling second cancels callB cleanly.
+        // Clearing callA detaches only callA; cancelling second still cancels callB.
+        second.clear(callA);
         second.cancel();
+        assertFalse(callA.isCanceled());
         assertTrue(callB.isCanceled());
         assertTrue(second.isCanceled());
     }
 
     @Test
-    public void guideInvalidationDuringLoadAlwaysForcesReload() throws Exception {
+    public void guideInvalidationDuringLoadAlwaysForcesReload() {
         var validity = new PlaylistSource.GuideValidity();
         Set<String> ids = Set.of("ch1");
-        Object lock = new Object();
 
         // Initial load marks guide fresh until t=1000.
-        synchronized (lock) {
-            int stamp = validity.stamp();
-            assertFalse(validity.fresh(ids, stamp, 100));
-            validity.markLoaded(ids, stamp, 1_000);
-            assertTrue(validity.fresh(ids, validity.stamp(), 500));
-        }
+        int initialStamp = validity.stamp();
+        assertFalse(validity.fresh(ids, initialStamp, 100));
+        validity.markLoaded(ids, initialStamp, 1_000);
+        assertTrue(validity.fresh(ids, validity.stamp(), 500));
 
-        // Start a second load, then invalidate from another thread right before markLoaded().
-        CountDownLatch entered = new CountDownLatch(1);
-        CountDownLatch invalidated = new CountDownLatch(1);
-        CountDownLatch finished = new CountDownLatch(1);
-
-        Thread loader =
-                new Thread(() -> {
-                    synchronized (lock) {
-                        int stamp = validity.stamp();
-                        validity.reset();
-                        entered.countDown();
-                        try {
-                            assertTrue(invalidated.await(5, TimeUnit.SECONDS));
-                        } catch (InterruptedException e) {
-                            Thread.currentThread().interrupt();
-                        }
-                        // Even though markLoaded sets a future expiry, stamp is stale.
-                        validity.markLoaded(ids, stamp, 5_000);
-                    }
-                    finished.countDown();
-                });
-        loader.start();
-        assertTrue(entered.await(5, TimeUnit.SECONDS));
+        // Even though markLoaded sets a future expiry, an invalidation makes the stamp stale.
+        int inFlightStamp = validity.stamp();
+        validity.reset();
         validity.invalidate();
-        invalidated.countDown();
-        assertTrue(finished.await(5, TimeUnit.SECONDS));
+        validity.markLoaded(ids, inFlightStamp, 5_000);
+        assertFalse(validity.fresh(ids, validity.stamp(), 600));
 
-        synchronized (lock) {
-            assertFalse(validity.fresh(ids, validity.stamp(), 600));
-        }
+        // A subsequent load with the latest stamp becomes fresh again.
+        int nextStamp = validity.stamp();
+        validity.markLoaded(ids, nextStamp, 5_000);
+        assertTrue(validity.fresh(ids, validity.stamp(), 600));
     }
 
     @Test

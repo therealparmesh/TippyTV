@@ -27,6 +27,20 @@ final class LocalDns implements Dns {
     private static final int A = 1;
     private static final int AAAA = 28;
     private final Map<String, Cached> cache = new LinkedHashMap<>(8, .75f, true);
+    private final Resolver resolver;
+
+    @FunctionalInterface
+    interface Resolver {
+        List<Answer> resolve(String name) throws IOException;
+    }
+
+    LocalDns() {
+        this(LocalDns::resolve);
+    }
+
+    LocalDns(Resolver resolver) {
+        this.resolver = resolver;
+    }
 
     private record Cached(List<InetAddress> addresses, long expires) {}
 
@@ -50,7 +64,7 @@ final class LocalDns implements Dns {
         }
         List<Answer> answers;
         try {
-            answers = resolve(name);
+            answers = resolver.resolve(name);
         } catch (IOException | SecurityException failure) {
             return List.of();
         }

@@ -22,7 +22,7 @@ public class GuideCacheTest {
     @Test
     public void capsEntriesAndRetainsMostRecentlyViewedRows() {
         var cache = new GuideCache(2);
-        var data = new ArrayList<>(List.of(new Channels.Program("News", 1, 2)));
+        var data = new ArrayList<>(List.of(new Channels.Program("News", 1, 2, "")));
         cache.put(0, "a", data, 10);
         cache.put(0, "b", List.of(), 10);
         data.clear();

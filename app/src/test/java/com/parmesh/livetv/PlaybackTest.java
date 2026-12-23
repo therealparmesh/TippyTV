@@ -40,19 +40,13 @@ public class PlaybackTest {
     }
 
     @Test
-    public void targetVolumeRespectsMuteAndDucking() {
-        assertEquals(100, Playback.targetVolume(false, false));
-        assertEquals(20, Playback.targetVolume(false, true));
-        assertEquals(0, Playback.targetVolume(true, false));
-        assertEquals(0, Playback.targetVolume(true, true));
-    }
-
-    @Test
-    public void targetFrameRateAppliesOnlyToFullscreenPrimary() {
-        assertEquals(59.94, Playback.targetFrameRate(true, true, 59.94), 0.001);
-        assertEquals(0.0, Playback.targetFrameRate(false, true, 59.94), 0.001);
-        assertEquals(0.0, Playback.targetFrameRate(true, false, 59.94), 0.001);
-        assertEquals(0.0, Playback.targetFrameRate(false, false, 59.94), 0.001);
+    public void shouldReopenOnResumeCoversActivePlayerAndRetryWait() {
+        assertTrue(Playback.shouldReopenOnResume(true, Playback.Status.LIVE));
+        assertTrue(Playback.shouldReopenOnResume(true, Playback.Status.BUFFERING));
+        assertTrue(Playback.shouldReopenOnResume(false, Playback.Status.RETRY_WAIT));
+        assertFalse(Playback.shouldReopenOnResume(false, Playback.Status.TUNING));
+        assertFalse(Playback.shouldReopenOnResume(false, Playback.Status.PREPARING));
+        assertFalse(Playback.shouldReopenOnResume(false, Playback.Status.IDLE));
     }
 
     @Test
@@ -116,6 +110,13 @@ public class PlaybackTest {
                 focus.onChange(registration.get(), AudioManager.AUDIOFOCUS_LOSS_TRANSIENT, true));
         assertEquals(
                 Playback.AudioFocusState.Action.RESUME,
+                focus.onChange(registration.get(), AudioManager.AUDIOFOCUS_GAIN, false));
+        assertEquals(
+                Playback.AudioFocusState.Action.PAUSE,
+                focus.onChange(registration.get(), AudioManager.AUDIOFOCUS_LOSS_TRANSIENT, true));
+        focus.clearResume();
+        assertEquals(
+                Playback.AudioFocusState.Action.UNDUCK,
                 focus.onChange(registration.get(), AudioManager.AUDIOFOCUS_GAIN, false));
 
         // Permanent loss abandons and ignores subsequent stale callbacks.

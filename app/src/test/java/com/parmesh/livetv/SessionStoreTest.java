@@ -16,6 +16,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 public class SessionStoreTest {
@@ -50,10 +51,74 @@ public class SessionStoreTest {
         SessionStore newActivityStore = new SessionStore(prefs);
         var first = account("a");
         var second = account("b");
-        assertTrue(newActivityStore.saveBlob(second, "iv:b", () -> true));
-        // The earlier encryption completes after its activity was destroyed.
-        assertFalse(oldActivityStore.saveBlob(first, "iv:a", () -> false));
-        assertEquals(SessionStore.profileId(second), newActivityStore.activeId());
+        String secondId = SessionStore.profileId(second);
+
+        CountDownLatch newerHoldsLock = new CountDownLatch(1);
+        CountDownLatch releaseNewer = new CountDownLatch(1);
+        CountDownLatch staleChecked = new CountDownLatch(1);
+        AtomicBoolean newerSaved = new AtomicBoolean();
+        AtomicBoolean staleSaved = new AtomicBoolean(true);
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+
+        Thread newer =
+                new Thread(() -> {
+                    try {
+                        newerSaved.set(
+                                newActivityStore.saveBlob(
+                                        second,
+                                        "iv:b",
+                                        () -> {
+                                            newerHoldsLock.countDown();
+                                            try {
+                                                assertTrue(releaseNewer.await(5, TimeUnit.SECONDS));
+                                            } catch (InterruptedException e) {
+                                                Thread.currentThread().interrupt();
+                                                throw new RuntimeException(e);
+                                            }
+                                            return true;
+                                        }));
+                    } catch (Throwable t) {
+                        failure.compareAndSet(null, t);
+                    }
+                });
+        Thread stale =
+                new Thread(() -> {
+                    try {
+                        staleSaved.set(
+                                oldActivityStore.saveBlob(
+                                        first,
+                                        "iv:a",
+                                        () -> {
+                                            staleChecked.countDown();
+                                            return !secondId.equals(newActivityStore.activeId());
+                                        }));
+                    } catch (Throwable t) {
+                        failure.compareAndSet(null, t);
+                    }
+                });
+
+        newer.start();
+        assertTrue(newerHoldsLock.await(5, TimeUnit.SECONDS));
+        stale.start();
+
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (stale.getState() != Thread.State.BLOCKED && System.nanoTime() < deadline) {
+            Thread.onSpinWait();
+        }
+        assertEquals(Thread.State.BLOCKED, stale.getState());
+        assertEquals(1, staleChecked.getCount());
+
+        releaseNewer.countDown();
+        newer.join(5_000);
+        stale.join(5_000);
+        assertFalse(newer.isAlive());
+        assertFalse(stale.isAlive());
+        assertNull(failure.get());
+        assertEquals(0, staleChecked.getCount());
+        assertTrue(newerSaved.get());
+        assertFalse(staleSaved.get());
+        assertEquals(secondId, newActivityStore.activeId());
+        assertEquals("iv:b", prefs.getString("profile." + secondId, null));
         assertNull(prefs.getString("profile." + SessionStore.profileId(first), null));
     }
 
@@ -74,6 +139,7 @@ public class SessionStoreTest {
             CountDownLatch ready = new CountDownLatch(2);
             CountDownLatch go = new CountDownLatch(1);
             CountDownLatch done = new CountDownLatch(2);
+            AtomicReference<Throwable> failure = new AtomicReference<>();
 
             Thread remover =
                     new Thread(() -> {
@@ -81,8 +147,8 @@ public class SessionStoreTest {
                         try {
                             assertTrue(go.await(5, TimeUnit.SECONDS));
                             storeA.removeId(target);
-                        } catch (InterruptedException e) {
-                            Thread.currentThread().interrupt();
+                        } catch (Throwable t) {
+                            failure.compareAndSet(null, t);
                         } finally {
                             done.countDown();
                         }
@@ -93,8 +159,8 @@ public class SessionStoreTest {
                         try {
                             assertTrue(go.await(5, TimeUnit.SECONDS));
                             storeB.activate(target);
-                        } catch (InterruptedException e) {
-                            Thread.currentThread().interrupt();
+                        } catch (Throwable t) {
+                            failure.compareAndSet(null, t);
                         } finally {
                             done.countDown();
                         }
@@ -104,6 +170,7 @@ public class SessionStoreTest {
             assertTrue(ready.await(5, TimeUnit.SECONDS));
             go.countDown();
             assertTrue(done.await(5, TimeUnit.SECONDS));
+            assertNull(failure.get());
 
             // Regardless of ordering, target is removed and active never points to target.
             assertFalse(prefs.contains("profile." + target));
@@ -122,6 +189,7 @@ public class SessionStoreTest {
         CountDownLatch done = new CountDownLatch(2);
         AtomicReference<String> idA = new AtomicReference<>();
         AtomicReference<String> idB = new AtomicReference<>();
+        AtomicReference<Throwable> failure = new AtomicReference<>();
 
         Runnable readA =
                 () -> {
@@ -129,8 +197,8 @@ public class SessionStoreTest {
                     try {
                         assertTrue(go.await(5, TimeUnit.SECONDS));
                         idA.set(storeA.device());
-                    } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
+                    } catch (Throwable t) {
+                        failure.compareAndSet(null, t);
                     } finally {
                         done.countDown();
                     }
@@ -141,8 +209,8 @@ public class SessionStoreTest {
                     try {
                         assertTrue(go.await(5, TimeUnit.SECONDS));
                         idB.set(storeB.device());
-                    } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
+                    } catch (Throwable t) {
+                        failure.compareAndSet(null, t);
                     } finally {
                         done.countDown();
                     }
@@ -152,6 +220,7 @@ public class SessionStoreTest {
         assertTrue(ready.await(5, TimeUnit.SECONDS));
         go.countDown();
         assertTrue(done.await(5, TimeUnit.SECONDS));
+        assertNull(failure.get());
         assertEquals(idA.get(), idB.get());
     }
 

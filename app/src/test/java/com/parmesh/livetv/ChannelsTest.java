@@ -16,14 +16,25 @@ public class ChannelsTest {
     @Test
     public void searchSupportsAccentsNumbersAndFavorites() {
         var featured = new Channels.Channel("news", "Télé Québec", "73.2", false, false, List.of());
+        var substring =
+                new Channels.Channel("id140", "Channel 140", "140", false, false, List.of());
         var numbered = new Channels.Channel("id40", "Channel 40", "40", false, false, List.of());
-        var all = List.of(numbered, featured);
+        var all = List.of(substring, featured, numbered);
         assertEquals(
                 List.of(featured), Channels.filter(all, Set.of("news"), true, "", "quebec tele"));
         assertEquals(featured, Channels.filter(all, Set.of(), false, "", "73.2").get(0));
-        assertEquals("id40", Channels.filter(all, Set.of(), false, "", "40").get(0).id());
+        assertEquals(List.of(numbered, substring), Channels.filter(all, Set.of(), false, "", "40"));
         assertSame(all, Channels.filter(all, Set.of(), false, "", " "));
         assertTrue(Channels.filter(all, Set.of(), true, "", "quebec").isEmpty());
+    }
+
+    @Test
+    public void exactNumberRankingNormalizesPaddingAndCase() {
+        var partial = new Channels.Channel("sub", "Channel 17A", "17A", false, false, List.of());
+        var exact = new Channels.Channel("exact", "Local Seven", " 7A ", false, false, List.of());
+        var all = List.of(partial, exact);
+        assertEquals(List.of(exact, partial), Channels.filter(all, Set.of(), false, "", "7a"));
+        assertEquals(List.of(exact, partial), Channels.filter(all, Set.of(), false, "", " 7A "));
     }
 
     @Test
@@ -55,8 +66,8 @@ public class ChannelsTest {
 
     @Test
     public void programBoundariesAndMalformedTimes() {
-        var a = new Channels.Program("First", 10, 20);
-        var b = new Channels.Program("Second", 20, 40);
+        var a = new Channels.Program("First", 10, 20, "");
+        var b = new Channels.Program("Second", 20, 40, "");
         var schedule = Channels.sortedPrograms(new ArrayList<>(List.of(b, a)));
         assertEquals(a, Channels.now(schedule, 19));
         assertEquals(b, Channels.now(schedule, 20));

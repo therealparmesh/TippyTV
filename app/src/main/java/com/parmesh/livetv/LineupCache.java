@@ -26,8 +26,11 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
@@ -42,18 +45,71 @@ final class LineupCache {
     static final int MAX_BYTES = 25 * 1024 * 1024;
     private static final int IO_BUFFER_BYTES = 64 * 1024;
     // AtomicFile requires per-file coordination and ownership across activity instances.
-    private static final ConcurrentHashMap<String, FileSlot> SLOTS = new ConcurrentHashMap<>();
+    static final ConcurrentHashMap<String, FileSlot> SLOTS = new ConcurrentHashMap<>();
     private static final ExecutorService CLEANUP =
             Executors.newSingleThreadExecutor(runnable -> {
                 Thread thread = new Thread(runnable, "lineup-cleanup");
                 thread.setDaemon(true);
                 return thread;
             });
-    private final AtomicFile file;
+    private final Store file;
+    private final KeySource keySource;
     private final FileSlot slot;
     private final long token;
     private volatile boolean closed;
     private volatile byte[] savedDigest;
+
+    interface KeySource {
+        javax.crypto.SecretKey get() throws Exception;
+    }
+
+    interface Store {
+        boolean exists();
+
+        FileInputStream openRead() throws FileNotFoundException;
+
+        FileOutputStream startWrite() throws IOException;
+
+        void finishWrite(FileOutputStream stream);
+
+        void failWrite(FileOutputStream stream);
+
+        void delete();
+    }
+
+    private static Store atomicStore(AtomicFile atomicFile) {
+        return new Store() {
+            @Override
+            public boolean exists() {
+                return atomicFile.getBaseFile().isFile();
+            }
+
+            @Override
+            public FileInputStream openRead() throws FileNotFoundException {
+                return atomicFile.openRead();
+            }
+
+            @Override
+            public FileOutputStream startWrite() throws IOException {
+                return atomicFile.startWrite();
+            }
+
+            @Override
+            public void finishWrite(FileOutputStream stream) {
+                atomicFile.finishWrite(stream);
+            }
+
+            @Override
+            public void failWrite(FileOutputStream stream) {
+                atomicFile.failWrite(stream);
+            }
+
+            @Override
+            public void delete() {
+                atomicFile.delete();
+            }
+        };
+    }
 
     static final class FileSlot {
         private final AtomicLong epoch = new AtomicLong();
@@ -80,8 +136,19 @@ final class LineupCache {
     }
 
     LineupCache(Context context, Jellyfin.Session profile) {
-        String name = "lineup-v1-" + SessionStore.profileId(profile);
-        file = new AtomicFile(new File(context.getCacheDir(), name));
+        this(
+                "lineup-v1-" + SessionStore.profileId(profile),
+                context.getCacheDir(),
+                SessionStore::key);
+    }
+
+    private LineupCache(String name, File cacheDir, KeySource keySource) {
+        this(atomicStore(new AtomicFile(new File(cacheDir, name))), name, keySource);
+    }
+
+    LineupCache(Store file, String name, KeySource keySource) {
+        this.file = file;
+        this.keySource = keySource;
         slot = slot(name);
         token = slot.claim();
     }
@@ -97,7 +164,7 @@ final class LineupCache {
             byte[] iv = new byte[12];
             raw.readFully(iv);
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-            cipher.init(Cipher.DECRYPT_MODE, SessionStore.key(), new GCMParameterSpec(128, iv));
+            cipher.init(Cipher.DECRYPT_MODE, keySource.get(), new GCMParameterSpec(128, iv));
             long length = input.getChannel().size() - iv.length;
             if (length < 16 || length > MAX_BYTES) return List.of();
             // Decrypt in 64 KiB chunks and avoid copying the full buffer when doFinal() emits
@@ -260,9 +327,9 @@ final class LineupCache {
             }
             if (stale()) return;
             byte[] digest = sha.digest();
-            if (Arrays.equals(digest, savedDigest) && file.getBaseFile().isFile()) return;
+            if (Arrays.equals(digest, savedDigest) && file.exists()) return;
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-            cipher.init(Cipher.ENCRYPT_MODE, SessionStore.key());
+            cipher.init(Cipher.ENCRYPT_MODE, keySource.get());
             synchronized (slot) {
                 if (stale()) return;
                 FileOutputStream output = file.startWrite();
@@ -325,10 +392,17 @@ final class LineupCache {
 
     static void remove(Context context, String profileId) {
         String name = "lineup-v1-" + profileId;
+        remove(atomicStore(new AtomicFile(new File(context.getCacheDir(), name))), name);
+    }
+
+    static void remove(Store target, String name) {
         FileSlot slot = slot(name);
         long removal = slot.claim();
-        AtomicFile target = new AtomicFile(new File(context.getCacheDir(), name));
         CLEANUP.execute(() -> slot.runIfCurrent(removal, target::delete));
+    }
+
+    static void awaitCleanup() throws InterruptedException, ExecutionException, TimeoutException {
+        CLEANUP.submit(() -> {}).get(5, TimeUnit.SECONDS);
     }
 
     void clear() {
