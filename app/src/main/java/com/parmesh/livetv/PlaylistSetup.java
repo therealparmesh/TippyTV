@@ -235,7 +235,7 @@ final class PlaylistSetup {
                 "https://api.github.com/gists/" + id + (revision.isEmpty() ? "" : "/" + revision));
     }
 
-    private static Map<String, String> gistFiles(HttpUrl url, PlaylistSource.Cancel cancel)
+    private static Map<String, String> gistFiles(HttpUrl url, TvSource.Cancel cancel)
             throws Exception {
         HttpUrl apiUrl = gistApiUrl(url);
         boolean pinned = apiUrl.pathSegments().size() > 2;
@@ -326,7 +326,7 @@ final class PlaylistSetup {
 
     @FunctionalInterface
     private interface SetupTask<T> {
-        T run(PlaylistSource.Cancel cancel) throws Exception;
+        T run(TvSource.Cancel cancel) throws Exception;
     }
 
     private <T> void load(int title, int error, SetupTask<T> request, Consumer<T> success) {
@@ -345,7 +345,7 @@ final class PlaylistSetup {
         dialog.add(cancelButton, 12);
         dialog.onCancel(this::show);
         dialog.show(cancelButton);
-        PlaylistSource.Cancel cancel = new PlaylistSource.Cancel();
+        TvSource.Cancel cancel = new TvSource.Cancel();
         boolean[] completed = {false};
         Future<?> task =
                 worker.submit(() -> {

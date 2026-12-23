@@ -1,5 +1,6 @@
 package com.parmesh.livetv;
 
+import okhttp3.Call;
 import okhttp3.HttpUrl;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
@@ -12,6 +13,8 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.IOException;
+import java.net.Inet6Address;
+import java.net.InetAddress;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -25,12 +28,18 @@ final class Jellyfin implements TvSource {
     private static final RequestBody EMPTY = RequestBody.create(new byte[0], null);
     private static final OkHttpClient HTTP =
             new OkHttpClient.Builder()
-                    .dns(new LocalDns())
+                    .dns(LocalDns.SHARED)
                     .connectTimeout(6, TimeUnit.SECONDS)
                     .readTimeout(15, TimeUnit.SECONDS)
                     .callTimeout(24, TimeUnit.SECONDS)
                     .followRedirects(false)
                     .followSslRedirects(false)
+                    .build();
+    private static final OkHttpClient CLOSE_HTTP =
+            HTTP.newBuilder()
+                    .connectTimeout(2, TimeUnit.SECONDS)
+                    .readTimeout(3, TimeUnit.SECONDS)
+                    .callTimeout(4, TimeUnit.SECONDS)
                     .build();
 
     record Session(
@@ -99,10 +108,16 @@ final class Jellyfin implements TvSource {
 
     final Session session;
     private final HttpUrl base;
+    private final Cancel lifetime = new Cancel();
 
     Jellyfin(Session session) {
         this.session = session;
         this.base = serverUrl(session.server);
+    }
+
+    @Override
+    public void cancel() {
+        lifetime.cancel();
     }
 
     static HttpUrl serverUrl(String value) {
@@ -169,6 +184,15 @@ final class Jellyfin implements TvSource {
                 : host + ":" + original.port();
     }
 
+    static String pickPlaybackHost(List<InetAddress> addresses) throws IOException {
+        for (InetAddress address : addresses) {
+            if (address instanceof Inet6Address && address.isLinkLocalAddress()) continue;
+            String host = address.getHostAddress();
+            if (host.indexOf('%') < 0) return host;
+        }
+        throw new IOException("No usable stream address.");
+    }
+
     static HttpUrl nativePlaybackUrl(HttpUrl endpoint) throws IOException {
         // Native playback uses platform DNS. Resolve HTTP .local hosts through our mDNS
         // resolver; keep HTTPS hostnames intact for certificate verification.
@@ -176,7 +200,7 @@ final class Jellyfin implements TvSource {
                 && (endpoint.host().endsWith(".local") || endpoint.host().endsWith(".local."))) {
             endpoint =
                     endpoint.newBuilder()
-                            .host(HTTP.dns().lookup(endpoint.host()).get(0).getHostAddress())
+                            .host(pickPlaybackHost(HTTP.dns().lookup(endpoint.host())))
                             .build();
         }
         return endpoint;
@@ -184,6 +208,13 @@ final class Jellyfin implements TvSource {
 
     private JSONObject request(HttpUrl endpoint, String method, JSONObject body)
             throws IOException {
+        return request(HTTP, endpoint, method, body, lifetime);
+    }
+
+    private JSONObject request(
+            OkHttpClient client, HttpUrl endpoint, String method, JSONObject body, Cancel cancel)
+            throws IOException {
+        if (cancel != null && cancel.isCanceled()) throw new IOException("Canceled");
         RequestBody data =
                 body != null
                         ? RequestBody.create(body.toString(), JSON)
@@ -194,21 +225,33 @@ final class Jellyfin implements TvSource {
                         .header("Authorization", authorization())
                         .method(method, data)
                         .build();
-        try (Response response = HTTP.newCall(req).execute()) {
-            if (!response.isSuccessful()) throw new HttpFailure(response.code());
-            String raw = response.body() == null ? "" : response.body().string();
-            return raw.isBlank() ? new JSONObject() : new JSONObject(raw);
-        } catch (JSONException malformed) {
-            throw new IOException("Jellyfin returned an invalid response.");
+        Call call = client.newCall(req);
+        try {
+            if (cancel != null) cancel.attach(call);
+            try (Response response = call.execute()) {
+                if (!response.isSuccessful()) throw new HttpFailure(response.code());
+                String raw = response.body() == null ? "" : response.body().string();
+                return raw.isBlank() ? new JSONObject() : new JSONObject(raw);
+            } catch (JSONException malformed) {
+                throw new IOException("Jellyfin returned an invalid response.");
+            }
+        } finally {
+            if (cancel != null) cancel.clear(call);
         }
     }
 
     static Session login(String server, String user, String password, String device)
             throws IOException, JSONException {
+        return login(server, user, password, device, null);
+    }
+
+    static Session login(String server, String user, String password, String device, Cancel cancel)
+            throws IOException, JSONException {
         Jellyfin client = signInClient(server, device);
         return client.authenticate(
                 "Users/AuthenticateByName",
-                new JSONObject().put("Username", user).put("Pw", password));
+                new JSONObject().put("Username", user).put("Pw", password),
+                cancel);
     }
 
     static Jellyfin signInClient(String server, String device) {
@@ -216,7 +259,12 @@ final class Jellyfin implements TvSource {
     }
 
     QuickConnect startQuickConnect() throws IOException, JSONException {
-        JSONObject result = request(url("QuickConnect/Initiate").build(), "POST", null);
+        return startQuickConnect(lifetime);
+    }
+
+    QuickConnect startQuickConnect(Cancel cancel) throws IOException, JSONException {
+        JSONObject result =
+                request(HTTP, url("QuickConnect/Initiate").build(), "POST", null, cancel);
         String code = result.getString("Code"), secret = result.getString("Secret");
         if (code.isBlank() || secret.isBlank())
             throw new IOException("Jellyfin returned an incomplete Quick Connect request.");
@@ -224,37 +272,45 @@ final class Jellyfin implements TvSource {
     }
 
     boolean quickConnectAuthorized(QuickConnect attempt) throws IOException {
+        return quickConnectAuthorized(attempt, lifetime);
+    }
+
+    boolean quickConnectAuthorized(QuickConnect attempt, Cancel cancel) throws IOException {
         return request(
+                        HTTP,
                         url("QuickConnect/Connect")
                                 .addQueryParameter("secret", attempt.secret())
                                 .build(),
                         "GET",
-                        null)
+                        null,
+                        cancel)
                 .optBoolean("Authenticated");
     }
 
     Session finishQuickConnect(QuickConnect attempt) throws IOException, JSONException {
-        return authenticate(
-                "Users/AuthenticateWithQuickConnect",
-                new JSONObject().put("Secret", attempt.secret()));
+        return finishQuickConnect(attempt, lifetime);
     }
 
-    private Session authenticate(String endpoint, JSONObject body)
+    Session finishQuickConnect(QuickConnect attempt, Cancel cancel)
             throws IOException, JSONException {
-        JSONObject result = request(url(endpoint).build(), "POST", body);
+        return authenticate(
+                "Users/AuthenticateWithQuickConnect",
+                new JSONObject().put("Secret", attempt.secret()),
+                cancel);
+    }
+
+    private Session authenticate(String endpoint, JSONObject body, Cancel cancel)
+            throws IOException, JSONException {
+        JSONObject result = request(HTTP, url(endpoint).build(), "POST", body, cancel);
         String token = result.getString("AccessToken");
-        String userId = result.getJSONObject("User").getString("Id");
+        JSONObject user = result.getJSONObject("User");
+        String userId = user.getString("Id");
         if (token.isBlank() || userId.isBlank())
             throw new IOException("Jellyfin returned an incomplete sign-in.");
+        String userName = str(user, "Name");
+        if (userName.isBlank()) userName = userId;
         return new Session(
-                base.toString(),
-                token,
-                userId,
-                session.device(),
-                result.getJSONObject("User").optString("Name", userId),
-                "",
-                "",
-                false);
+                base.toString(), token, userId, session.device(), userName, "", "", false);
     }
 
     private static boolean adultGroup(JSONArray labels) {
@@ -330,7 +386,7 @@ final class Jellyfin implements TvSource {
     }
 
     void logout() throws IOException {
-        request(url("Sessions/Logout").build(), "POST", null);
+        request(HTTP, url("Sessions/Logout").build(), "POST", null, null);
     }
 
     private HttpUrl.Builder guideQuery(long time, int hours) {
@@ -460,9 +516,10 @@ final class Jellyfin implements TvSource {
             HttpUrl resolved = nativePlaybackUrl(original);
             return new Stream(
                     resolved, liveId, playId, fallback, nativeHostHeader(original, resolved));
-        } catch (IOException invalid) {
+        } catch (IOException | IllegalArgumentException invalid) {
             close(new Stream(base, liveId, playId, fallback));
-            throw invalid;
+            if (invalid instanceof IOException io) throw io;
+            throw new IOException("Invalid stream address.", invalid);
         }
     }
 
@@ -470,11 +527,13 @@ final class Jellyfin implements TvSource {
         if (!stream.playId.isBlank()) {
             try {
                 request(
+                        CLOSE_HTTP,
                         url("Videos/ActiveEncodings")
                                 .addQueryParameter("deviceId", session.device)
                                 .addQueryParameter("playSessionId", stream.playId)
                                 .build(),
                         "DELETE",
+                        null,
                         null);
             } catch (IOException ignored) {
                 /* Remuxer or encoder may already have stopped. */
@@ -483,10 +542,12 @@ final class Jellyfin implements TvSource {
         if (!stream.liveId.isBlank()) {
             try {
                 request(
+                        CLOSE_HTTP,
                         url("LiveStreams/Close")
                                 .addQueryParameter("liveStreamId", stream.liveId)
                                 .build(),
                         "POST",
+                        null,
                         null);
             } catch (IOException ignored) {
                 /* Server can expire a disconnected tuner. */

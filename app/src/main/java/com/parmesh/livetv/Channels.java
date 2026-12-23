@@ -72,10 +72,6 @@ final class Channels {
     }
 
     record Program(String title, long start, long end, String description) {
-        Program(String title, long start, long end) {
-            this(title, start, end, "");
-        }
-
         boolean onAir(long now) {
             return start <= now && now < end;
         }
@@ -104,7 +100,8 @@ final class Channels {
             if (favoriteOnly && !favorites.contains(c.id)) continue;
             if (!category.isEmpty() && !c.categories.contains(category)) continue;
             for (String word : words) if (!c.searchKey.contains(word)) continue outer;
-            if (!normalized.isEmpty() && normalized.equals(c.number)) exactNumbers.add(c);
+            if (!normalized.isEmpty() && normalized.equals(normalize(c.number)))
+                exactNumbers.add(c);
             else result.add(c);
         }
         if (exactNumbers.isEmpty()) return result;

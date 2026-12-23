@@ -44,7 +44,6 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -57,13 +56,14 @@ final class PlaylistSource implements TvSource {
     private static final long GUIDE_TTL_MS = MainActivity.GUIDE_HOURS * 3_600_000L;
     // M3U text compresses roughly 5:1; align the streamed download cap with the 25 MiB cache.
     private static final long MAX_PLAYLIST_BYTES = 5L * LineupCache.MAX_BYTES;
+    static final long MAX_GUIDE_BYTES = 256L * 1024 * 1024;
     // Guide rows show two 14sp lines (~120–160 chars); keep comfortable headroom before
     // ellipsizing.
     private static final int MAX_TITLE_CHARS = 120;
     private static final int MAX_DESCRIPTION_CHARS = 240;
     private static final OkHttpClient HTTP =
             new OkHttpClient.Builder()
-                    .dns(new LocalDns())
+                    .dns(LocalDns.SHARED)
                     .connectTimeout(15, TimeUnit.SECONDS)
                     .readTimeout(30, TimeUnit.SECONDS)
                     .callTimeout(10, TimeUnit.MINUTES)
@@ -80,6 +80,7 @@ final class PlaylistSource implements TvSource {
                     .withResolverStyle(ResolverStyle.STRICT);
     private final Jellyfin.Session profile;
     private final SharedPreferences stars;
+    private final Cancel lifetime = new Cancel();
 
     record Entry(
             String name,
@@ -115,38 +116,6 @@ final class PlaylistSource implements TvSource {
 
         synchronized void reset() {
             delay = RECOVERY_REFRESH_MS;
-        }
-    }
-
-    static final class Cancel {
-        private volatile boolean canceled;
-        private final AtomicReference<Call> active = new AtomicReference<>();
-
-        boolean isCanceled() {
-            return canceled || Thread.currentThread().isInterrupted();
-        }
-
-        void cancel() {
-            canceled = true;
-            Call call = active.getAndSet(null);
-            if (call != null) call.cancel();
-        }
-
-        void attach(Call call) throws IOException {
-            if (isCanceled()) {
-                call.cancel();
-                throw new IOException("Canceled");
-            }
-            active.set(call);
-            if (isCanceled()) {
-                active.compareAndSet(call, null);
-                call.cancel();
-                throw new IOException("Canceled");
-            }
-        }
-
-        void clear() {
-            active.set(null);
         }
     }
 
@@ -219,31 +188,46 @@ final class PlaylistSource implements TvSource {
         }
     }
 
-    private static Response fetch(HttpUrl url, Cancel cancel) throws IOException {
+    private record ActiveResponse(Call call, Response response, Cancel cancel)
+            implements AutoCloseable {
+        @Override
+        public void close() {
+            try {
+                response.close();
+            } finally {
+                if (cancel != null) cancel.clear(call);
+            }
+        }
+    }
+
+    private static ActiveResponse fetch(HttpUrl url, Cancel cancel) throws IOException {
         if (cancel != null && cancel.isCanceled()) throw new IOException("Canceled");
         Call call = HTTP.newCall(new Request.Builder().url(url).build());
         if (cancel != null) cancel.attach(call);
-        Response r = call.execute();
-        if (r.isSuccessful() && r.body() != null) return r;
-        r.close();
-        throw new SourceFailure("HTTP " + r.code());
+        boolean handedOff = false;
+        try {
+            Response r = call.execute();
+            if (r.isSuccessful() && r.body() != null) {
+                handedOff = true;
+                return new ActiveResponse(call, r, cancel);
+            }
+            r.close();
+            throw new SourceFailure("HTTP " + r.code());
+        } finally {
+            if (!handedOff && cancel != null) cancel.clear(call);
+        }
     }
 
     static String text(HttpUrl url, int limit, Cancel cancel) throws IOException {
-        try (Response r = fetch(url, cancel)) {
+        try (ActiveResponse active = fetch(url, cancel)) {
+            Response r = active.response();
             if (r.body().source().request(limit + 1L)) throw new SourceFailure("File is too large");
             return r.body().string();
-        } finally {
-            if (cancel != null) cancel.clear();
         }
     }
 
     static Map<String, Entry> download(Jellyfin.Session profile, Cancel cancel) throws IOException {
-        try {
-            return download(profile, false, cancel);
-        } finally {
-            if (cancel != null) cancel.clear();
-        }
+        return download(profile, false, cancel);
     }
 
     private static Map<String, Entry> download(
@@ -264,14 +248,15 @@ final class PlaylistSource implements TvSource {
                 // Some providers expose only the M3U export.
             }
         }
-        try (Response r = fetch(playlist, cancel);
-                InputStream decoded = maybeGzip(r.body().byteStream());
+        try (ActiveResponse active = fetch(playlist, cancel);
+                InputStream raw =
+                        new LimitedInputStream(
+                                active.response().body().byteStream(), MAX_PLAYLIST_BYTES);
+                InputStream decoded = new LimitedInputStream(maybeGzip(raw), MAX_PLAYLIST_BYTES);
                 BufferedReader reader =
                         new BufferedReader(
-                                new InputStreamReader(
-                                        new LimitedInputStream(decoded, MAX_PLAYLIST_BYTES),
-                                        StandardCharsets.UTF_8))) {
-            return parse(reader, r.request().url(), profile.name());
+                                new InputStreamReader(decoded, StandardCharsets.UTF_8))) {
+            return parse(reader, active.response().request().url(), profile.name());
         }
     }
 
@@ -328,8 +313,13 @@ final class PlaylistSource implements TvSource {
                         .addPathSegment(password)
                         .build();
         List<Entry> channels = new ArrayList<>();
-        try (Response response = fetch(endpoint, cancel);
-                JsonReader json = new JsonReader(response.body().charStream())) {
+        try (ActiveResponse active = fetch(endpoint, cancel);
+                InputStream raw =
+                        new LimitedInputStream(
+                                active.response().body().byteStream(), MAX_PLAYLIST_BYTES);
+                InputStream decoded = new LimitedInputStream(maybeGzip(raw), MAX_PLAYLIST_BYTES);
+                JsonReader json =
+                        new JsonReader(new InputStreamReader(decoded, StandardCharsets.UTF_8))) {
             json.beginArray();
             while (json.hasNext()) {
                 String id = "";
@@ -348,8 +338,8 @@ final class PlaylistSource implements TvSource {
                                 case "category_id" -> category = json.nextString();
                                 case "stream_id" -> id = json.nextString();
                                 case "name" -> name = json.nextString();
-                                case "num" -> number = json.nextString();
-                                case "epg_channel_id" -> epg = json.nextString();
+                                case "num" -> number = json.nextString().trim();
+                                case "epg_channel_id" -> epg = json.nextString().trim();
                                 case "is_adult" -> {
                                     String flag = json.nextString();
                                     adult = "1".equals(flag) || "true".equalsIgnoreCase(flag);
@@ -519,8 +509,8 @@ final class PlaylistSource implements TvSource {
                         group = "";
                         entryGroup = value.trim();
                     }
-                    if (key.equalsIgnoreCase("tvg-id")) guide = value;
-                    if (key.equalsIgnoreCase("tvg-chno")) number = value;
+                    if (key.equalsIgnoreCase("tvg-id")) guide = value.trim();
+                    if (key.equalsIgnoreCase("tvg-chno")) number = value.trim();
                 }
                 name = comma == line.length() ? "" : line.substring(comma + 1).trim();
             } else if (line.regionMatches(true, 0, "#EXTGRP:", 0, 8)) {
@@ -611,7 +601,7 @@ final class PlaylistSource implements TvSource {
                                 profile.xtream()
                                         && entries.values().stream()
                                                 .anyMatch(e -> !e.categories().isEmpty()),
-                                null);
+                                lifetime);
                 return lastDownload;
             } finally {
                 recoveryBackoff.record(SystemClock.elapsedRealtime(), recovering);
@@ -679,6 +669,11 @@ final class PlaylistSource implements TvSource {
     }
 
     public void close(Jellyfin.Stream stream) {}
+
+    @Override
+    public void cancel() {
+        lifetime.cancel();
+    }
 
     public void favorite(Channels.Channel channel, boolean on) throws IOException {
         String id = channel.id();
@@ -830,8 +825,11 @@ final class PlaylistSource implements TvSource {
         // trimming the furthest days first when a large XMLTV exceeds the budget.
         GuideBudget budget = new GuideBudget(now, maxPrograms, maxMemory / 64L, maxMemory / 200L);
         if (!wanted.isEmpty())
-            try (Response r = fetch(HttpUrl.get(profile.guide()), null);
-                    InputStream input = maybeGzip(r.body().byteStream())) {
+            try (ActiveResponse active = fetch(HttpUrl.get(profile.guide()), lifetime);
+                    InputStream raw =
+                            new LimitedInputStream(
+                                    active.response().body().byteStream(), MAX_GUIDE_BYTES);
+                    InputStream input = new LimitedInputStream(maybeGzip(raw), MAX_GUIDE_BYTES)) {
                 XmlPullParser xml = Xml.newPullParser();
                 xml.setInput(input, null);
                 xml.nextTag();
@@ -844,7 +842,8 @@ final class PlaylistSource implements TvSource {
                 for (int event;
                         !budget.full() && (event = xml.next()) != XmlPullParser.END_DOCUMENT; ) {
                     if (event == XmlPullParser.START_TAG && xml.getName().equals("programme")) {
-                        channel = xml.getAttributeValue(null, "channel");
+                        String rawChannel = xml.getAttributeValue(null, "channel");
+                        channel = rawChannel == null ? null : rawChannel.trim();
                         if (channel == null || !wanted.contains(channel)) {
                             channel = null;
                             continue;

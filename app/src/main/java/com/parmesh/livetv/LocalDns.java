@@ -21,6 +21,7 @@ import java.util.concurrent.TimeUnit;
 
 /** Queries local hostnames on older Android releases whose DNS resolver cannot resolve .local. */
 final class LocalDns implements Dns {
+    static final LocalDns SHARED = new LocalDns();
     private static final byte[] MULTICAST = {(byte) 224, 0, 0, (byte) 251};
     private static final int PORT = 5353;
     private static final int A = 1;
@@ -40,11 +41,13 @@ final class LocalDns implements Dns {
         return resolved.isEmpty() ? Dns.SYSTEM.lookup(hostname) : resolved;
     }
 
-    private synchronized List<InetAddress> localAddresses(String name) {
+    private List<InetAddress> localAddresses(String name) {
         long now = System.nanoTime();
-        Cached saved = cache.get(name);
-        if (saved != null && now - saved.expires < 0) return saved.addresses;
-        cache.remove(name);
+        synchronized (cache) {
+            Cached saved = cache.get(name);
+            if (saved != null && now - saved.expires < 0) return saved.addresses;
+            cache.remove(name);
+        }
         List<Answer> answers;
         try {
             answers = resolve(name);
@@ -60,8 +63,12 @@ final class LocalDns implements Dns {
         }
         List<InetAddress> result = List.copyOf(addresses);
         if (!result.isEmpty() && ttl > 0) {
-            cache.put(name, new Cached(result, System.nanoTime() + TimeUnit.SECONDS.toNanos(ttl)));
-            if (cache.size() > 16) cache.remove(cache.keySet().iterator().next());
+            synchronized (cache) {
+                cache.put(
+                        name,
+                        new Cached(result, System.nanoTime() + TimeUnit.SECONDS.toNanos(ttl)));
+                if (cache.size() > 16) cache.remove(cache.keySet().iterator().next());
+            }
         }
         return result;
     }
