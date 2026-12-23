@@ -45,16 +45,39 @@ android {
     }
 }
 
-dependencies {
-    check(tvAbis.all { rootProject.file("build/phone/jni/$it/libphonesetup.so").isFile }) {
-        "Run python3 tools/prepare-phone.py first."
+val mpvNativeFiles =
+    tvAbis.flatMap {
+        listOf(
+            rootProject.file("build/mpv/jni/$it/libmpv.so"),
+            rootProject.file("build/mpv/jni/$it/libavcodec.so"),
+        )
+    } + rootProject.file("build/mpv/assets/cacert.pem")
+val phoneNativeFiles = tvAbis.map { rootProject.file("build/phone/jni/$it/libphonesetup.so") }
+val phoneLicensesDir = rootProject.file("build/phone/assets/phone-licenses")
+val verifyNativeAssets =
+    tasks.register("verifyNativeAssets") {
+        doLast {
+            check(mpvNativeFiles.all { it.isFile }) {
+                "Run python3 tools/prepare-mpv.py first."
+            }
+            check(
+                phoneNativeFiles.all { it.isFile } &&
+                    phoneLicensesDir.isDirectory &&
+                    !phoneLicensesDir.listFiles().isNullOrEmpty()
+            ) {
+                "Run python3 tools/prepare-phone.py first."
+            }
+        }
     }
+
+tasks.matching { it.name.matches(Regex("merge.*(JniLibFolders|Assets)")) }.configureEach {
+    dependsOn(verifyNativeAssets)
+}
+
+dependencies {
     implementation("com.google.zxing:core:3.5.4")
     implementation("androidx.activity:activity:1.13.0")
     implementation("androidx.recyclerview:recyclerview:1.4.0")
-    check(tvAbis.all { rootProject.file("build/mpv/jni/$it/libmpv.so").isFile }) {
-        "Run python3 tools/prepare-mpv.py first."
-    }
     implementation("androidx.media:media:1.8.0")
     implementation("com.squareup.okhttp3:okhttp:5.5.1")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")

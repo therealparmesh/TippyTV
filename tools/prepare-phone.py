@@ -27,6 +27,8 @@ with tempfile.TemporaryDirectory(prefix="tippytv-phone-") as staging:
     subprocess.run(["go", "test", "./cmd/tippytv"], cwd=source, check=True)
     # Ship the notices for the Go code actually linked into the helper.
     notices = build / "assets/phone-licenses"
+    if notices.exists():
+        shutil.rmtree(notices)
     notices.mkdir(parents=True, exist_ok=True)
     modules = subprocess.check_output(
         [
@@ -72,10 +74,13 @@ with tempfile.TemporaryDirectory(prefix="tippytv-phone-") as staging:
             os.environ,
             GOOS="android",
             GOARCH=arch,
-            GOARM="7",
             CGO_ENABLED="1",
             CC=str(toolchain / cc),
         )
+        if arch == "arm":
+            env["GOARM"] = "7"
+        else:
+            env.pop("GOARM", None)
         subprocess.run(
             [
                 "go",

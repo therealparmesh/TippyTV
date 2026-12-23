@@ -26,14 +26,22 @@ for abi, checksum in checksums.items():
     with ZipFile(apk) as archive:
         dest = root / "jni" / abi
         dest.mkdir(parents=True, exist_ok=True)
+        expected = set()
         for entry in archive.namelist():
             if (
                 entry.startswith(f"lib/{abi}/")
                 and entry.endswith(".so")
                 and not entry.endswith("/libplayer.so")
             ):
-                (dest / Path(entry).name).write_bytes(archive.read(entry))
-        assets = root / "assets"
-        assets.mkdir(exist_ok=True)
-        (assets / "cacert.pem").write_bytes(archive.read("assets/cacert.pem"))
+                name = Path(entry).name
+                expected.add(name)
+                (dest / name).write_bytes(archive.read(entry))
+        for stale in dest.glob("*.so"):
+            if stale.name not in expected:
+                stale.unlink()
     print(f"Prepared pinned mpv libraries for {abi}")
+assets = root / "assets"
+assets.mkdir(exist_ok=True)
+first_abi = next(iter(checksums))
+with ZipFile(root / f"app-default-{first_abi}-release.apk") as archive:
+    (assets / "cacert.pem").write_bytes(archive.read("assets/cacert.pem"))

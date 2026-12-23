@@ -8,6 +8,7 @@ import argparse
 import gzip
 import json
 import re
+import shlex
 import struct
 import subprocess
 import time
@@ -76,10 +77,14 @@ def tap_text(label):
     adb("shell", "input", "tap", str((left + right) // 2), str((top + bottom) // 2))
 
 
+def type_text(value):
+    adb("shell", "input", "text", shlex.quote(value.replace(" ", "%s")))
+
+
 def fill_fields(fields):
     for label, value in fields:
         tap_text(label)
-        adb("shell", "input", "text", value)
+        type_text(value)
         if b"mInputShown=true" in adb("shell", "dumpsys", "input_method"):
             key(4)
 
@@ -256,169 +261,176 @@ def preview_blank_during_tune():
             )
 
 
+request("/qa/reset", {})
 request("/qa/guide_failure?enabled=1", {})
-session = request(
-    "/Users/AuthenticateByName", {"Username": "remote-check", "Pw": "fixture"}
-)
-seed = json.dumps(
-    {
-        "base": f"http://10.0.2.2:{args.port}",
-        "token": session["AccessToken"],
-        "userId": session["User"]["Id"],
-    }
-).encode()
-adb("shell", "am", "force-stop", "com.parmesh.livetv")
-adb("shell", "run-as", "com.parmesh.livetv", "mkdir", "-p", "files")
-adb(
-    "shell",
-    "run-as",
-    "com.parmesh.livetv",
-    "sh",
-    "-c",
-    "'cat > files/qa-session.json'",
-    data=seed,
-)
-assert b"INSTRUMENTATION_CODE: -1" in adb(
-    "shell", "am", "instrument", "-w", "com.parmesh.livetv/.SeedSession"
-), "Failed to seed the fixture account"
-adb("shell", "run-as", "com.parmesh.livetv", "sh", "-c", "'rm -f cache/lineup-v1-*'")
-if args.release_apk:
-    adb("install", "--no-incremental", "-r", args.release_apk)
 try:
-    request("/qa/channel_failure?mode=hold", {})
-    cold_start()
-    expect_text("Channels", "Loading channels…", "Profile")
-    toolbar = {node.get("text"): node.get("enabled") for node in nodes()}
-    assert toolbar["Profile"] == "true"
-    assert all(
-        toolbar[name] == "false"
-        for name in ("Search", "Favorites", "Categories", "Guide")
+    session = request(
+        "/Users/AuthenticateByName", {"Username": "remote-check", "Pw": "fixture"}
     )
-finally:
-    request("/qa/channel_failure?enabled=0", {})
-expect_text("1203 channels")
+    seed = json.dumps(
+        {
+            "base": f"http://10.0.2.2:{args.port}",
+            "token": session["AccessToken"],
+            "userId": session["User"]["Id"],
+        }
+    ).encode()
+    adb("shell", "am", "force-stop", "com.parmesh.livetv")
+    adb("shell", "run-as", "com.parmesh.livetv", "mkdir", "-p", "files")
+    adb(
+        "shell",
+        "run-as",
+        "com.parmesh.livetv",
+        "sh",
+        "-c",
+        "'cat > files/qa-session.json'",
+        data=seed,
+    )
+    assert b"INSTRUMENTATION_CODE: -1" in adb(
+        "shell", "am", "instrument", "-w", "com.parmesh.livetv/.SeedSession"
+    ), "Failed to seed the fixture account"
+    adb(
+        "shell", "run-as", "com.parmesh.livetv", "sh", "-c", "'rm -f cache/lineup-v1-*'"
+    )
+    if args.release_apk:
+        adb("install", "--no-incremental", "-r", args.release_apk)
+    try:
+        request("/qa/channel_failure?mode=hold", {})
+        cold_start()
+        expect_text("Channels", "Loading channels…", "Profile")
+        toolbar = {node.get("text"): node.get("enabled") for node in nodes()}
+        assert toolbar["Profile"] == "true"
+        assert all(
+            toolbar[name] == "false"
+            for name in ("Search", "Favorites", "Categories", "Guide")
+        )
+    finally:
+        request("/qa/channel_failure?enabled=0", {})
+    expect_text("1203 channels")
 
-key(84)
-adb("shell", "input", "text", "zzzznomatch")
-key(4)
-focused("zzzznomatch")
-key(20)
-focused("Search")
-key(23)
-focused("Clear search")
-assert not any(node.get("text") in ("−50", "+50") for node in nodes()), (
-    "Empty list still has paging controls"
-)
-key(23)
-focused("1  Amber One")
-key(19)
-focused("Search")
-key(22)
-key(23)
-focused("All channels")
-key(23)
-focused("1  Amber One")
-print("PASS: search and favorites empty-state recovery", flush=True)
-key(19)
-key(22)
-key(22)
-focused("Categories")
-key(23)
-expect_text("All channels", "Region 001 · 5")
-key(21)
-focused("−50")
-key(22)
-key(23)
-key(23)
-focused("+50")
-key(19)
-key(23)
-expect_text("Region 098 · 5 channels")
-key(4)
-expect_text("1203 channels")
-key(19)
-key(22)
-key(22)
-focused("Categories")
-key(23)
-expect_text("All channels", "Region 001 · 5")
-key(21)
-key(22)
-key(22)
-key(23)
-focused("First category")
-key(22)
-key(23)  # Last category. Only Select on the list applies it.
-expect_text("Region 250 · 4")
-key(21)
-key(22)
-key(22)
-key(23)
-key(20)
-key(22)
-key(22)
-focused("R")
-key(23)
-expect_text("Region 001 · 5")
-key(4)
-expect_text("1203 channels")
-focused("Categories")
-key(23)
-expect_text("All channels", "Region 001 · 5")
-key(20)  # Local
-key(20)  # News
-key(23)
-expect_text("News · 2 channels")
-key(20)
-focused("2  Blue Two")
-key(84)
-adb("shell", "input", "text", "Amber")
-key(4)
-key(20)
-key(23)
-focused("1  Amber One")
-expect_text("News · 1 channel · “Amber”")
-key(4)
-expect_text("News · 2 channels")
-key(19)
-focused("Search")
-key(22)
-key(23)
-focused("All channels")
-key(4)
-focused("1  Amber One")
-expect_text("News · 2 channels")
-key(4)
-expect_text("1203 channels")
-key(21)
-focused("−50")
-key(22)
-key(23)
-focused("+50")
-key(22)
-focused("A–Z")
-key(23)
-focused("First channel")
-key(20)
-key(22)
-focused("B")
-key(23)
-focused("2  Blue Two")
-key(21)
-key(23)
-focused("−50")
-key(19)
-focused("1  Amber One")
-print("PASS: skip controls retain focus until Up returns to the channel", flush=True)
-adb("shell", "input", "keyevent", "--longpress", "23")
-focused("Play channel")
-key(20)
-focused("Guide")
-key(23)
-focused("Later")
-key(19)
-focused("Try again")
-request("/qa/guide_failure?enabled=0", {})
+    key(84)
+    type_text("zzzznomatch")
+    key(4)
+    focused("zzzznomatch")
+    key(20)
+    focused("Search")
+    key(23)
+    focused("Clear search")
+    assert not any(node.get("text") in ("−50", "+50") for node in nodes()), (
+        "Empty list still has paging controls"
+    )
+    key(23)
+    focused("1  Amber One")
+    key(19)
+    focused("Search")
+    key(22)
+    key(23)
+    focused("All channels")
+    key(23)
+    focused("1  Amber One")
+    print("PASS: search and favorites empty-state recovery", flush=True)
+    key(19)
+    key(22)
+    key(22)
+    focused("Categories")
+    key(23)
+    expect_text("All channels", "Region 001 · 5")
+    key(21)
+    focused("−50")
+    key(22)
+    key(23)
+    key(23)
+    focused("+50")
+    key(19)
+    key(23)
+    expect_text("Region 098 · 5 channels")
+    key(4)
+    expect_text("1203 channels")
+    key(19)
+    key(22)
+    key(22)
+    focused("Categories")
+    key(23)
+    expect_text("All channels", "Region 001 · 5")
+    key(21)
+    key(22)
+    key(22)
+    key(23)
+    focused("First category")
+    key(22)
+    key(23)  # Last category. Only Select on the list applies it.
+    expect_text("Region 250 · 4")
+    key(21)
+    key(22)
+    key(22)
+    key(23)
+    key(20)
+    key(22)
+    key(22)
+    focused("R")
+    key(23)
+    expect_text("Region 001 · 5")
+    key(4)
+    expect_text("1203 channels")
+    focused("Categories")
+    key(23)
+    expect_text("All channels", "Region 001 · 5")
+    key(20)  # Local
+    key(20)  # News
+    key(23)
+    expect_text("News · 2 channels")
+    key(20)
+    focused("2  Blue Two")
+    key(84)
+    type_text("Amber")
+    key(4)
+    key(20)
+    key(23)
+    focused("1  Amber One")
+    expect_text("News · 1 channel · “Amber”")
+    key(4)
+    expect_text("News · 2 channels")
+    key(19)
+    focused("Search")
+    key(22)
+    key(23)
+    focused("All channels")
+    key(4)
+    focused("1  Amber One")
+    expect_text("News · 2 channels")
+    key(4)
+    expect_text("1203 channels")
+    key(21)
+    focused("−50")
+    key(22)
+    key(23)
+    focused("+50")
+    key(22)
+    focused("A–Z")
+    key(23)
+    focused("First channel")
+    key(20)
+    key(22)
+    focused("B")
+    key(23)
+    focused("2  Blue Two")
+    key(21)
+    key(23)
+    focused("−50")
+    key(19)
+    focused("1  Amber One")
+    print(
+        "PASS: skip controls retain focus until Up returns to the channel", flush=True
+    )
+    adb("shell", "input", "keyevent", "--longpress", "23")
+    focused("Play channel")
+    key(20)
+    focused("Guide")
+    key(23)
+    focused("Later")
+    key(19)
+    focused("Try again")
+finally:
+    request("/qa/guide_failure?enabled=0", {})
 key(23)
 assert any(node.get("text") == "Morning magazine" for node in nodes()), (
     "Guide retry did not restore listings"
@@ -438,18 +450,20 @@ key(92)
 focused("1  Amber One")
 # Slow but progressing media must not be torn down by a buffering deadline.
 request("/qa/slow_start?enabled=1", {})
-slow_baseline = request("/qa/status")["opened"]
-key(23)
-time.sleep(45)
-assert request("/qa/status")["opened"] == slow_baseline + 1, (
-    "Slow startup repeatedly reopened the channel"
-)
-assert (
-    "main status=LIVE "
-    in adb("shell", "dumpsys", "activity", "com.parmesh.livetv").decode()
-), "Slow startup never reached playback"
-preview_letterbox()
-request("/qa/slow_start?enabled=0", {})
+try:
+    slow_baseline = request("/qa/status")["opened"]
+    key(23)
+    time.sleep(45)
+    assert request("/qa/status")["opened"] == slow_baseline + 1, (
+        "Slow startup repeatedly reopened the channel"
+    )
+    assert (
+        "main status=LIVE "
+        in adb("shell", "dumpsys", "activity", "com.parmesh.livetv").decode()
+    ), "Slow startup never reached playback"
+    preview_letterbox()
+finally:
+    request("/qa/slow_start?enabled=0", {})
 print(
     "PASS: slow startup finishes on the original session through Jellyfin HLS",
     flush=True,
@@ -478,137 +492,149 @@ print(
 
 # Start anamorphic so the next resolution switch also changes pixel shape.
 request("/qa/rendition?name=_43", {})
-request("/qa/open_delay?ms=8000", {})
-key(23)
-pending = nodes()
-assert any(
-    "Opening channel" in n.get("text", "")
-    and re.search(r"\d+ s elapsed", n.get("text", ""))
-    for n in pending
-), "Pending stream request has no elapsed status"
-assert request("/qa/status")["open"] == 0, "Fixture did not delay the tune response"
-key(127)  # Pause while PlaybackInfo is still pending, before a player exists.
-streams(1)
-request("/qa/open_delay?ms=0", {})
-time.sleep(4)
-assert any("Paused" in node.get("text", "") for node in nodes()), (
-    "Pause during a pending tune was ignored"
-)
-key(22)
-key(23)
-focused("Channels")
-assert any(node.get("text") == "Resume live" for node in nodes()), (
-    "Entering fullscreen hid the paused-stream controls"
-)
-key(4)
-focused("1  Amber One")
-key(85)
-key(20)
-focused("2  Blue Two")
-assert any(node.get("text") == "Watching · 1  Amber One" for node in nodes()), (
-    "Preview identifies the selected channel instead of the playing channel"
-)
-request("/qa/open_failure?status=503", {})
-before_requests = request("/qa/status")["open_requests"]
-key(82)
-focused("Play channel")
-key(20)
-focused("Play in inset")
-key(23)
-for _ in range(10):
-    if any("Could not open this channel" in node.get("text", "") for node in nodes()):
-        break
-else:
-    raise AssertionError("Fixture did not exercise the inset tune failure")
-streams(1)
-assert request("/qa/status")["open_requests"] == before_requests + 1, (
-    "Server error triggered unnecessary compatible-stream negotiation"
-)
-request("/qa/open_failure?status=0", {})
-key(82)
-focused("Play channel")
-key(20)
-focused("Retry inset")
-key(23)
-streams(2)
-time.sleep(4)
-key(19)
-focused("1  Amber One")
-key(22)
-focused("Full screen")
-key(23)
-controls_hidden()
-pictures_visible()
-
-
-def both_live():
-    key(19)
-    dump = adb("shell", "dumpsys", "activity", "com.parmesh.livetv").decode()
-    return (
-        len(re.findall(r"TippyMPV (?:main|inset) status=LIVE(?:_COMPATIBLE)? ", dump))
-        == 2
+try:
+    request("/qa/open_delay?ms=8000", {})
+    try:
+        key(23)
+        pending = nodes()
+        assert any(
+            "Opening channel" in n.get("text", "")
+            and re.search(r"\d+ s elapsed", n.get("text", ""))
+            for n in pending
+        ), "Pending stream request has no elapsed status"
+        assert request("/qa/status")["open"] == 0, (
+            "Fixture did not delay the tune response"
+        )
+        key(127)  # Pause while PlaybackInfo is still pending, before a player exists.
+        streams(1)
+    finally:
+        request("/qa/open_delay?ms=0", {})
+    time.sleep(4)
+    assert any("Paused" in node.get("text", "") for node in nodes()), (
+        "Pause during a pending tune was ignored"
     )
-
-
-def focused_button_pixels(text):
-    button = expect_text(text)
-    assert button.get("focused") == "true", f"{text} lost remote focus"
-    left, top, right, bottom = map(int, re.findall(r"\d+", button.get("bounds")))
-    width, _, pixels = screenshot()
-    # The opaque button face should stay identical even as the video behind it changes.
-    y = top + (bottom - top) // 4
-    return bytes(pixels[(y * width + left + 8) * 4 : (y * width + right - 8) * 4])
-
-
-def swap_from_fullscreen():
-    key(82)
     key(22)
-    key(22)
-    before = focused_button_pixels("Swap")
     key(23)
-    assert focused_button_pixels("Swap") == before, (
-        "Video covered the focused Swap button"
+    focused("Channels")
+    assert any(node.get("text") == "Resume live" for node in nodes()), (
+        "Entering fullscreen hid the paused-stream controls"
     )
+    key(4)
+    focused("1  Amber One")
+    key(85)
+    key(20)
+    focused("2  Blue Two")
+    assert any(node.get("text") == "Watching · 1  Amber One" for node in nodes()), (
+        "Preview identifies the selected channel instead of the playing channel"
+    )
+    request("/qa/open_failure?status=503", {})
+    try:
+        before_requests = request("/qa/status")["open_requests"]
+        key(82)
+        focused("Play channel")
+        key(20)
+        focused("Play in inset")
+        key(23)
+        for _ in range(10):
+            if any(
+                "Could not open this channel" in node.get("text", "")
+                for node in nodes()
+            ):
+                break
+        else:
+            raise AssertionError("Fixture did not exercise the inset tune failure")
+        streams(1)
+        assert request("/qa/status")["open_requests"] == before_requests + 1, (
+            "Server error triggered unnecessary compatible-stream negotiation"
+        )
+    finally:
+        request("/qa/open_failure?status=0", {})
+    key(82)
+    focused("Play channel")
+    key(20)
+    focused("Retry inset")
+    key(23)
+    streams(2)
+    time.sleep(4)
+    key(19)
+    focused("1  Amber One")
+    key(22)
+    focused("Full screen")
+    key(23)
     controls_hidden()
-
-
-geometry_opened = request("/qa/status")["opened"]
-for rendition, aspect in (
-    ("_hd", 16 / 9),
-    ("_720", 16 / 9),
-    ("_wide", 640 / 272),
-    ("_43", 4 / 3),
-    ("", 16 / 9),
-):
-    request("/qa/rendition?name=" + rendition, {})
-    time.sleep(12)
-    controls_hidden()
-    for attempt in range(12):
-        try:
-            w, h, pixels = screenshot()
-            check_geometry(w, pixels, (0, 0, w, h), aspect)
-            break
-        except AssertionError:
-            if attempt == 11:
-                raise
-            time.sleep(1)
     pictures_visible()
-    if rendition == "_43":
-        swap_from_fullscreen()
-        pictures_visible(inset_aspect=4 / 3)
-        key(23)
-        focused("Channels")
-        key(4)  # Leave fullscreen with the toolbar open and both streams playing.
-        focused("1  Amber One")
-        streams(2)
+
+    def both_live():
+        key(19)
+        dump = adb("shell", "dumpsys", "activity", "com.parmesh.livetv").decode()
+        return (
+            len(
+                re.findall(
+                    r"TippyMPV (?:main|inset) status=LIVE(?:_COMPATIBLE)? ", dump
+                )
+            )
+            == 2
+        )
+
+    def focused_button_pixels(text):
+        button = expect_text(text)
+        assert button.get("focused") == "true", f"{text} lost remote focus"
+        left, top, right, bottom = map(int, re.findall(r"\d+", button.get("bounds")))
+        width, _, pixels = screenshot()
+        # The opaque button face should stay identical even as the video behind it changes.
+        y = top + (bottom - top) // 4
+        return bytes(pixels[(y * width + left + 8) * 4 : (y * width + right - 8) * 4])
+
+    def swap_from_fullscreen():
+        key(82)
         key(22)
+        key(22)
+        before = focused_button_pixels("Swap")
         key(23)
-        pictures_visible(inset_aspect=4 / 3)
-        swap_from_fullscreen()
+        assert focused_button_pixels("Swap") == before, (
+            "Video covered the focused Swap button"
+        )
+        controls_hidden()
+
+    geometry_opened = request("/qa/status")["opened"]
+    for rendition, aspect in (
+        ("_hd", 16 / 9),
+        ("_720", 16 / 9),
+        ("_wide", 640 / 272),
+        ("_43", 4 / 3),
+        ("", 16 / 9),
+    ):
+        request("/qa/rendition?name=" + rendition, {})
+        time.sleep(12)
+        controls_hidden()
+        for attempt in range(12):
+            try:
+                w, h, pixels = screenshot()
+                check_geometry(w, pixels, (0, 0, w, h), aspect)
+                break
+            except AssertionError:
+                if attempt == 11:
+                    raise
+                time.sleep(1)
         pictures_visible()
-assert request("/qa/status")["opened"] == geometry_opened, (
-    "Resolution change reopened a stream"
-)
+        if rendition == "_43":
+            swap_from_fullscreen()
+            pictures_visible(inset_aspect=4 / 3)
+            key(23)
+            focused("Channels")
+            key(4)  # Leave fullscreen with the toolbar open and both streams playing.
+            focused("1  Amber One")
+            streams(2)
+            key(22)
+            key(23)
+            pictures_visible(inset_aspect=4 / 3)
+            swap_from_fullscreen()
+            pictures_visible()
+    assert request("/qa/status")["opened"] == geometry_opened, (
+        "Resolution change reopened a stream"
+    )
+finally:
+    request("/qa/rendition?name=", {})
 print(
     "PASS: 1080p → 720p → ultrawide → anamorphic 4:3 → 16:9 preserve full picture, aspect ratio and PiP",
     flush=True,
@@ -624,8 +650,10 @@ assert request("/qa/status")["opened"] == before_opened, (
 print("PASS: stale live window recovers without a new server stream", flush=True)
 
 request("/qa/media_failure?status=503", {})
-time.sleep(3)
-request("/qa/media_failure?status=0", {})
+try:
+    time.sleep(3)
+finally:
+    request("/qa/media_failure?status=0", {})
 # Let cached media drain so stale Live status cannot conceal a failed reconnect.
 time.sleep(10)
 for _ in range(12):
@@ -640,13 +668,15 @@ print("PASS: brief media outage resumes on existing streams", flush=True)
 # Persistent failures must back off rather than continuously reopening tuners.
 backoff_before = request("/qa/status")
 request("/qa/media_failure?status=403", {})
-time.sleep(35)
-backoff_after = request("/qa/status")
-assert backoff_after["media_failures"] > backoff_before["media_failures"]
-assert backoff_after["open_requests"] - backoff_before["open_requests"] <= 8, (
-    "Persistent failure caused a busy retry loop"
-)
-request("/qa/media_failure?status=0", {})
+try:
+    time.sleep(35)
+    backoff_after = request("/qa/status")
+    assert backoff_after["media_failures"] > backoff_before["media_failures"]
+    assert backoff_after["open_requests"] - backoff_before["open_requests"] <= 8, (
+        "Persistent failure caused a busy retry loop"
+    )
+finally:
+    request("/qa/media_failure?status=0", {})
 for _ in range(15):
     if both_live():
         break
@@ -697,12 +727,14 @@ for mode in ("503", "403", "ended", "empty"):
 # A server outage during renegotiation must keep waiting, then recover.
 baseline = request("/qa/status")
 request("/qa/open_failure?status=503", {})
-request("/qa/interrupt?channel=a&mode=403", {})
-deadline = time.monotonic() + 90
-while request("/qa/status")["open_requests"] == baseline["open_requests"]:
-    assert time.monotonic() < deadline, "No attempt to refresh interrupted stream"
-    time.sleep(2)
-request("/qa/open_failure?status=0", {})
+try:
+    request("/qa/interrupt?channel=a&mode=403", {})
+    deadline = time.monotonic() + 90
+    while request("/qa/status")["open_requests"] == baseline["open_requests"]:
+        assert time.monotonic() < deadline, "No attempt to refresh interrupted stream"
+        time.sleep(2)
+finally:
+    request("/qa/open_failure?status=0", {})
 deadline = time.monotonic() + 60
 while time.monotonic() < deadline:
     if request("/qa/status")["open"] == 2 and both_live():
@@ -836,18 +868,20 @@ print(
 cold_start()
 expect_text("1203 channels")
 request("/qa/silent_start", {})
-key(20)
-key(23)
-opened_before_timeout = request("/qa/status")["opened"]
-time.sleep(95)
-assert any("Could not play this stream" in n.get("text", "") for n in nodes()), (
-    "Silent startup never reached an error state"
-)
-streams(0)
-assert request("/qa/status")["opened"] == opened_before_timeout, (
-    "Silent startup kept reopening sessions"
-)
-request("/qa/silent_start?enabled=0", {})
+try:
+    key(20)
+    key(23)
+    opened_before_timeout = request("/qa/status")["opened"]
+    time.sleep(95)
+    assert any("Could not play this stream" in n.get("text", "") for n in nodes()), (
+        "Silent startup never reached an error state"
+    )
+    streams(0)
+    assert request("/qa/status")["opened"] == opened_before_timeout, (
+        "Silent startup kept reopening sessions"
+    )
+finally:
+    request("/qa/silent_start?enabled=0", {})
 key(23)
 streams(1)
 time.sleep(6)
@@ -923,8 +957,8 @@ try:
     request("/qa/playlist_eof", {})
     generation = playlist_generation(after=generation)
     request("/qa/playlist_eof", {})
-    waiting = playlist_generation("RETRY_WAIT", after=generation)
     wait_started = time.monotonic()
+    waiting = playlist_generation("RETRY_WAIT", after=generation)
     generation = playlist_generation(None, after=waiting)
     assert time.monotonic() - wait_started >= 4, (
         "A brief recovery reset the retry delay"

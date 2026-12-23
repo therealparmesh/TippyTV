@@ -1,6 +1,5 @@
 import json
 import os
-import secrets
 import threading
 import time
 from datetime import UTC, datetime
@@ -16,14 +15,9 @@ state = {
     "encodings": set(),
     "opened": 0,
     "closed": 0,
-    "guide": 0,
     "favorites": set(),
-    "writes": 0,
     "tokens": set(),
     "logins": 0,
-    "logouts": 0,
-    "open_at_logout": None,
-    "replacement": False,
     "guide_failure": False,
     "channel_failure": "",
     "playlist_requests": 0,
@@ -99,15 +93,11 @@ class Handler(BaseHTTPRequestHandler):
                     **state,
                     "open": len(state["open"]),
                     "encodings": len(state["encodings"]),
-                    "favorites": sorted(state["favorites"]),
                     "tokens": len(state["tokens"]),
                     "slow_leases": len(state["slow_leases"]),
                 }
+                out.pop("favorites", None)
             return self.result(200, out)
-        if path == "/QuickConnect/Connect":
-            with lock:
-                attempt = quick_connect.get(q.get("secret", [""])[0])
-            return self.result(200, attempt) if attempt else self.result(404)
         if path == "/player_api.php":
             if q.get("action") == ["get_live_streams"]:
                 return self.result(
@@ -146,10 +136,10 @@ class Handler(BaseHTTPRequestHandler):
             def stamp(offset):
                 return time.strftime("%Y%m%d%H%M%S +0000", time.gmtime(now + offset))
 
+            with lock:
+                fault = state["channel_failure"]
             title = (
-                "Updated program"
-                if state["channel_failure"] in ("hold", "outage")
-                else "First program"
+                "Updated program" if fault in ("hold", "outage") else "First program"
             )
             guide = f'<tv><programme channel="a" start="{stamp(-600)}" stop="{stamp(600)}"><title>{title}</title></programme></tv>'
             return self.result(200, guide.encode(), "application/xml")
@@ -167,11 +157,7 @@ class Handler(BaseHTTPRequestHandler):
                 )
                 valid = token in state["tokens"]
                 fault = state["channel_failure"]
-                lineup = (
-                    [dict(channels[0], Id="replacement"), *channels[1:]]
-                    if state["replacement"]
-                    else channels
-                )
+                lineup = channels
                 if fault == "reordered":
                     lineup = [lineup[1], lineup[0], *lineup[2:]]
                 rows = [
@@ -191,7 +177,6 @@ class Handler(BaseHTTPRequestHandler):
             return self.result(200, {"Items": rows, "TotalRecordCount": len(lineup)})
         if path == "/LiveTv/Programs":
             with lock:
-                state["guide"] += 1
                 failure = state["guide_failure"]
             if failure:
                 return self.result(503, {})
@@ -308,25 +293,22 @@ class Handler(BaseHTTPRequestHandler):
         path = u.path
         size = int(self.headers.get("Content-Length", "0"))
         payload = self.rfile.read(size) if size else b""
-        if path == "/QuickConnect/Initiate":
-            secret = secrets.token_hex(24)
-            with lock:
-                attempt = {
-                    "Code": f"{secrets.randbelow(1000000):06d}",
-                    "Secret": secret,
-                    "Authenticated": False,
-                }
-                quick_connect[secret] = attempt
-            return self.result(200, attempt)
-        if path == "/qa/approve":
-            code = q.get("code", [""])[0]
-            with lock:
-                match = next(
-                    (a for a in quick_connect.values() if a["Code"] == code), None
-                )
-                if match:
-                    match["Authenticated"] = True
-            return self.result(204 if match else 404)
+        if path == "/qa/reset":
+            with channel_changes:
+                state["guide_failure"] = False
+                state["channel_failure"] = ""
+                state["playlist_eof"] = False
+                state["sequence_offset"] = 0
+                state["rendition"] = ""
+                state["silent_start"] = False
+                state["media_failure"] = 0
+                state["open_delay_ms"] = 0
+                state["open_failure"] = 0
+                state["interrupted"].clear()
+                state["slow_start"] = False
+                state["slow_leases"].clear()
+                channel_changes.notify_all()
+            return self.result(204)
         if path in ("/Users/AuthenticateByName", "/Users/AuthenticateWithQuickConnect"):
             fields = json.loads(payload)
             if path == "/Users/AuthenticateByName" and fields.get("Pw") == "reject":
@@ -351,8 +333,6 @@ class Handler(BaseHTTPRequestHandler):
                 valid = token in state["tokens"]
                 if valid:
                     state["tokens"].remove(token)
-                    state["logouts"] += 1
-                    state["open_at_logout"] = len(state["open"])
             return self.result(204 if valid else 401)
         if path == "/qa/advance_live_window":
             with lock:
@@ -433,10 +413,6 @@ class Handler(BaseHTTPRequestHandler):
             with lock:
                 state["guide_failure"] = q.get("enabled", ["1"])[0] == "1"
             return self.result(200, {})
-        if path == "/qa/replacement":
-            with lock:
-                state["replacement"] = q.get("enabled", ["1"])[0] == "1"
-            return self.result(204)
         if path.startswith("/Items/") and path.endswith("/PlaybackInfo"):
             profile = json.loads(payload)
             copy = not profile.get("EnableTranscoding")
@@ -494,7 +470,6 @@ class Handler(BaseHTTPRequestHandler):
         if "/FavoriteItems/" in path:
             with lock:
                 state["favorites"].add(path.split("/")[-1])
-                state["writes"] += 1
             return self.result(200, {})
         return self.result(404, {})
 
@@ -509,7 +484,6 @@ class Handler(BaseHTTPRequestHandler):
         if "/FavoriteItems/" in path:
             with lock:
                 state["favorites"].discard(path.split("/")[-1])
-                state["writes"] += 1
         return self.result(204)
 
 
